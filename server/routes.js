@@ -402,5 +402,7 @@ export function buildRouter() {
 export function errorHandler(err, req, res, _next) {
   const status = err instanceof HttpError || err instanceof AIError ? err.status : err.type === 'entity.too.large' || err.code === 'LIMIT_FILE_SIZE' ? 413 : 500;
   if (status >= 500) console.error(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl}`, err);
-  res.status(status).json({ error: status >= 500 && !(err instanceof AIError) ? 'Server xətası' : err.message, code: err.code || null });
+  // Gözlənilməz xətaların mətni gizlədilir; bilərəkdən atılan (HttpError/AIError) mesajlar istifadəçiyə göstərilir
+  const known = err instanceof HttpError || err instanceof AIError;
+  res.status(status).json({ error: status >= 500 && !known ? 'Server xətası' : err.message, code: known ? err.code || null : null });
 }

@@ -53,6 +53,13 @@ Təhsil: ADU, Marketinq, 2019. Dillər: Azərbaycan, ingilis (C1).`;
 
 let vacancyId, candidateId, applicationId, employeeId;
 
+test('SMTP-siz server: şifrə bərpası aydın 503 mesajı qaytarır (gizlədilmir)', async () => {
+  const r = await pub('auth/forgot', { method: 'POST', body: { email: 'hr@p2.az' } });
+  assert.equal(r.status, 503);
+  assert.equal(r.data.code, 'smtp_not_configured');
+  assert.match(r.data.error, /qurulmayıb/);
+});
+
 test('hazırlıq: qeydiyyat, vakansiya, namizəd, müraciət', async () => {
   ok(await call('auth/register', { method: 'POST', body: { company: 'P2 MMC', name: 'Leyla HR', email: 'hr@p2.az', password: 'sifre12345' } }), 201);
   const v = await call('vacancies', { method: 'POST', body: { title: 'Satış meneceri', department: 'Satış', skills: 'CRM, B2B', min_experience_years: 2, salary_min: 1200, salary_max: 1800 } });
