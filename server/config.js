@@ -39,7 +39,7 @@ export const config = {
     // İki səviyyə: "smart" mürəkkəb təhlil üçün, "fast" sadə və ucuz əməliyyatlar üçün.
     models: {
       claude: { smart: env('CLAUDE_MODEL_SMART', 'claude-opus-5-5'), fast: env('CLAUDE_MODEL_FAST', 'claude-haiku-5-5') },
-      gemini: { smart: env('GEMINI_MODEL_SMART', 'gemini-2.5-pro'), fast: env('GEMINI_MODEL_FAST', 'gemini-2.5-flash') },
+      gemini: { smart: env('GEMINI_MODEL_SMART', 'gemini-3.8-flash'), fast: env('GEMINI_MODEL_FAST', 'gemini-3.5-flash-lite') },
       openai: { smart: env('OPENAI_MODEL_SMART', 'gpt-4.1'), fast: env('OPENAI_MODEL_FAST', 'gpt-4.1-mini') },
       mock: { smart: 'mock-smart', fast: 'mock-fast' },
     },
@@ -56,8 +56,9 @@ export const config = {
       'claude-opus-5-5': [4, 20],
       'claude-haiku-5-5': [0.1, 0.5],
       'claude-sonnet-5-5': [2, 10],
-      'gemini-2.5-pro': [1.25, 10],
-      'gemini-2.5-flash': [0.3, 2.5],
+      // Gemini qiymətləri təxminidir — ai.google.dev/pricing ilə yoxlayıb .env-də dəqiqləşdirin
+      'gemini-3.8-flash': [0.5, 3],
+      'gemini-3.5-flash-lite': [0.1, 0.4],
       'gpt-4.1': [2, 8],
       'gpt-4.1-mini': [0.4, 1.6],
     },

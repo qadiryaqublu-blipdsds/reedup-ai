@@ -11,6 +11,12 @@ assertProductionConfig();
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
+const base = config.basePath;
+// cPanel/Passenger alt yolu (/ai) bəzən sorğudan kəsib ötürür — hər iki halda eyni marşrutlar işləsin.
+if (base) app.use((req, _res, next) => {
+  if (req.url !== base && !req.url.startsWith(base + '/') && !req.url.startsWith(base + '?')) req.url = base + req.url;
+  next();
+});
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
@@ -27,7 +33,6 @@ app.use(helmet({
 app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
 
-const base = config.basePath;
 const pub = path.join(ROOT, 'public');
 const router = express.Router();
 router.use('/api', buildRouter());
