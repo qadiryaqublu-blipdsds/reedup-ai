@@ -22,6 +22,18 @@ function toast(msg, err) {
 }
 const fail = (msg) => { view.innerHTML = `<div class="empty"><b>Müsahibə açıla bilmədi</b>${esc(msg)}</div>`; };
 
+function whatsappStart(d) {
+  const company = d.company ? `<p>${esc(d.company)}${d.vacancy ? ` · ${esc(d.vacancy)}` : ''}</p>` : '';
+  view.innerHTML = `
+  <section class="page-hero"><div><span class="kicker"><i></i>WhatsApp AI müsahibə</span>
+    <div class="title"><span class="hero-icon">💬</span><div><h1>${d.candidate_first_name ? `Salam, ${esc(d.candidate_first_name)}!` : 'Xoş gəlmisiniz!'}</h1>${company}</div></div></div></section>
+  <div class="card"><h2>WhatsApp-da davam edin</h2>
+    <p>Müsahibəni başlatmaq üçün WhatsApp söhbətini özünüz açın və hazır mesajı göndərin. Davam etməzdən əvvəl emal razılığınız soruşulacaq.</p>
+    <p class="muted small" style="margin-top:10px">Yalnız cavabların məzmunu AI ilə təhlil olunur. Görünüş, səs tonu, emosiya və aksent qiymətləndirilmir. İstənilən vaxt STOP yazaraq müsahibəni dayandıra bilərsiniz.</p>
+    ${d.whatsapp_link ? `<a class="btn pri block" href="${esc(d.whatsapp_link)}" target="_blank" rel="noopener" style="margin-top:18px">WhatsApp-da müsahibəyə keç →</a>` : '<div class="notice" style="margin-top:16px">WhatsApp inteqrasiyası hələ konfiqurasiya edilməyib.</div>'}
+  </div>`;
+}
+
 function intro(d) {
   const media = d.mode !== 'text';
   view.innerHTML = `
@@ -56,6 +68,7 @@ function intro(d) {
 
 function render(d) {
   if (d.status === 'completed') return done();
+  if (d.mode === 'whatsapp') return whatsappStart(d);
   if (!d.consent_given) return intro(d);
   if (d.mode === 'voice' || d.mode === 'video') return mediaInterview(d);
   const answers = Object.fromEntries((d.answers || []).map((a) => [a.question_id, a.answer]));

@@ -88,8 +88,24 @@ Geri bildiriş üçün `.env`-də `OUTBOUND_WEBHOOK_URL` təyin edin: `cv.scored
 - **Göndərmə (SMTP):** `SMTP_HOST`, `SMTP_PORT` (465 = TLS, 587 = STARTTLS), `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`. Məktublar HTML + mətn formatında gedir, hər biri `emails` cədvəlində saxlanılır. Test (DEMO, `example.com`) ünvanlarına göndərilmir.
 - **Qəbul (IMAP):** `IMAP_HOST`, `IMAP_PORT=993` (istifadəçi/şifrə boşdursa SMTP-dən götürülür). Qutu hər `IMAP_INTERVAL_SEC` saniyədə yoxlanılır; namizəd cavabı yazışma zəncirinə (In-Reply-To) və ya göndərənin ünvanına görə namizədə bağlanır, çatdırılmayan məktub "uğursuz" kimi işarələnir. Əlavə npm paketi tələb etmir.
 - **Canlı bildirişlər:** `GET /api/events` (Server-Sent Events). Bağlantı alınmasa panel hər 45 saniyədə sadə sorğuya keçir.
+
 - **Şifrə bərpası:** SMTP qurulubsa giriş ekranında "Şifrəni unutmusunuz?" işləyir (link 1 saat, bir dəfəlik; şifrə dəyişəndə köhnə sessiyalar bağlanır).
 - Yoxlama: Parametrlər → E-poçt → "Özümə test məktubu göndər" və "Gələnləri indi yoxla".
+
+## WhatsApp müsahibələri
+
+Meta WhatsApp Cloud API ilə WhatsApp formatlı müsahibə üçün aşağıdakı secret-ləri server mühitində təyin edin:
+
+```
+META_WA_ACCESS_TOKEN=...
+META_WA_APP_SECRET=...
+META_WA_VERIFY_TOKEN=...
+META_WA_PHONE_NUMBER_ID=...
+META_WA_BUSINESS_NUMBER=994501234567
+META_WA_GRAPH_VERSION=v22.0
+```
+
+Meta tətbiqində webhook callback URL-ni `https://<domen>/api/webhooks/whatsapp` olaraq qurun, eyni `META_WA_VERIFY_TOKEN`-u verification token kimi verin və `messages` hadisəsinə abunə olun. Namizəd dəvət linkindən söhbəti özü başladır; sistem müsahibə razılığını alandan sonra sualları göndərir. Dəvət və cavablar yalnız serverdə işlənir, webhook imzası `META_WA_APP_SECRET` ilə yoxlanır. Namizədi əvvəlcədən sərbəst mətnlə mesajlandırmır.
 
 ## Kreditlər
 
@@ -103,7 +119,7 @@ docker compose exec reedup-ai node -e "import('./server/ai/service.js').then(m=>
 
 ```bash
 npm install
-npm test        # 18 inteqrasiya testi; AI çağırışı əvəzinə test provayderi işləyir, xərc yoxdur
+npm test        # inteqrasiya testləri; AI çağırışı əvəzinə test provayderi işləyir, xərc yoxdur
 ```
 
 ## Etik və hüquqi qaydalar (kodda tətbiq olunub)

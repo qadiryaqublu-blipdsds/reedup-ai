@@ -91,6 +91,7 @@ export const config = {
       // P2 (sənəddəki qiymətlər: 20 səsli = 40 AZN, 10 video = 50 AZN, psixometrik test 2 AZN/namizəd)
       voice_interview: 20,
       video_interview: 50,
+      whatsapp_interview: 5,
       transcribe: 0,         // müsahibə paketinə daxildir
       followup: 0,           // müsahibə paketinə daxildir
       assessment: 20,
@@ -143,6 +144,15 @@ export const config = {
     intervalSec: num('IMAP_INTERVAL_SEC', 120),
     secure: env('IMAP_SECURE', 'true') !== 'false',
     rejectUnauthorized: env('IMAP_TLS_STRICT', env('SMTP_TLS_STRICT', 'true')) !== 'false',
+  },
+
+  whatsapp: {
+    accessToken: env('META_WA_ACCESS_TOKEN', ''),
+    appSecret: env('META_WA_APP_SECRET', ''),
+    verifyToken: env('META_WA_VERIFY_TOKEN', ''),
+    phoneNumberId: env('META_WA_PHONE_NUMBER_ID', ''),
+    businessNumber: env('META_WA_BUSINESS_NUMBER', '').replace(/\D/g, ''),
+    graphVersion: env('META_WA_GRAPH_VERSION', 'v22.0'),
   },
 
   webhookUrl: env('OUTBOUND_WEBHOOK_URL', ''),

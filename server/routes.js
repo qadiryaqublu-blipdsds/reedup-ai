@@ -18,6 +18,7 @@ import * as ats from './modules/ats.js';
 import * as analytics from './modules/analytics.js';
 import * as assistant from './modules/assistant.js';
 import * as email from './modules/email.js';
+import * as whatsapp from './modules/whatsapp.js';
 import * as ext from './routes-ext.js';
 
 const upload = multer({
@@ -354,7 +355,7 @@ export function buildRouter() {
   r.post('/interviews', requireRole('hr'), wrap(async (req, res) => {
     const out = iv.createInterview({ companyId: req.companyId, userId: req.user.id, candidateId: req.body?.candidate_id, vacancyId: req.body?.vacancy_id, questionSetId: req.body?.question_set_id, expiresDays: Number(req.body?.expires_days) || 7, timeLimitMin: Number(req.body?.time_limit_min) || null, mode: req.body?.mode || 'text', maxFollowups: Number(req.body?.max_followups) || 0, answerLimitSec: Number(req.body?.answer_limit_sec) || null });
     audit(req, 'interview.create', 'interview', out.interview.id);
-    res.status(201).json({ interview: out.interview, link: out.link });
+    res.status(201).json({ interview: out.interview, link: out.link, whatsapp_link: out.interview.mode === 'whatsapp' ? whatsapp.startLink(out.token) : null });
   }));
   r.get('/interviews/:id', (req, res, next) => { const x = iv.getInterview(req.companyId, req.params.id); x ? res.json(x) : next(new HttpError(404, 'Tapılmadı')); });
   r.post('/interviews/:id/report', requireRole('hr'), aiLimiter, wrap(async (req, res) => res.json(await iv.generateReport({ companyId: req.companyId, userId: req.user.id, interviewId: req.params.id }))));

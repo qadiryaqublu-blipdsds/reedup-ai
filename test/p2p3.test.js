@@ -1,9 +1,11 @@
 // P2/P3 inteqrasiya testi: real HTTP server + müvəqqəti DB + mock AI. İşə salmaq: npm test
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 
 const PORT = 19000 + Math.floor(Math.random() * 1000);
@@ -27,10 +29,28 @@ async function call(p, { method = 'GET', body, form, auth = true } = {}) {
 const pub = (p, o = {}) => call(p, { ...o, auth: false });
 const tokenOf = (link) => link.split('/').pop();
 const ok = (r, s = 200) => assert.equal(r.status, s, JSON.stringify(r.data).slice(0, 400));
+const outboundWhatsapp = () => fs.existsSync(path.join(dataDir, 'whatsapp-mock.ndjson'))
+  ? fs.readFileSync(path.join(dataDir, 'whatsapp-mock.ndjson'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse)
+  : [];
+async function postWhatsappMessage(messageId, text) {
+  const body = JSON.stringify({
+    entry: [{ changes: [{ value: {
+      metadata: { phone_number_id: 'wa-test-phone' },
+      messages: [{ id: messageId, from: '994555000111', type: 'text', text: { body: text } }],
+    } }] }],
+  });
+  const signature = `sha256=${crypto.createHmac('sha256', 'wa-test-secret').update(body).digest('hex')}`;
+  return fetch(`${BASE}webhooks/whatsapp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hub-signature-256': signature },
+    body,
+  });
+}
 
 before(async () => {
+  const preload = pathToFileURL(path.resolve('test/mock-whatsapp-fetch.js')).href;
   proc = spawn(process.execPath, ['server/index.js'], {
-    env: { ...process.env, NODE_ENV: 'test', PORT: String(PORT), BASE_PATH: '/ai', DATA_DIR: dataDir, AI_PROVIDER: 'mock', JWT_SECRET: 'y'.repeat(40), PUBLIC_URL: `http://127.0.0.1:${PORT}`, OUTBOUND_WEBHOOK_URL: '', CREDITS_SIGNUP_BONUS: '2000' },
+    env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${preload}`].filter(Boolean).join(' '), NODE_ENV: 'test', PORT: String(PORT), BASE_PATH: '/ai', DATA_DIR: dataDir, WHATSAPP_MOCK_LOG: path.join(dataDir, 'whatsapp-mock.ndjson'), AI_PROVIDER: 'mock', JWT_SECRET: 'y'.repeat(40), PUBLIC_URL: `http://127.0.0.1:${PORT}`, OUTBOUND_WEBHOOK_URL: '', CREDITS_SIGNUP_BONUS: '2000', META_WA_ACCESS_TOKEN: 'wa-test-access-token', META_WA_VERIFY_TOKEN: 'wa-test-verify', META_WA_APP_SECRET: 'wa-test-secret', META_WA_PHONE_NUMBER_ID: 'wa-test-phone', META_WA_BUSINESS_NUMBER: '994501234567' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   proc.stderr.on('data', (d) => process.stderr.write(d));
@@ -52,6 +72,25 @@ XYZ MMC, Satış meneceri, 2021–2026. Rüblük planı 120% icra etdi.
 Təhsil: ADU, Marketinq, 2019. Dillər: Azərbaycan, ingilis (C1).`;
 
 let vacancyId, candidateId, applicationId, employeeId;
+
+test('WhatsApp webhook Meta verification and request signature', async () => {
+  const verify = await fetch(`${BASE}webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=wa-test-verify&hub.challenge=challenge-123`);
+  assert.equal(verify.status, 200);
+  assert.equal(await verify.text(), 'challenge-123');
+
+  const invalid = await fetch(`${BASE}webhooks/whatsapp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(invalid.status, 401);
+
+  const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [] });
+  const signature = `sha256=${crypto.createHmac('sha256', 'wa-test-secret').update(body).digest('hex')}`;
+  const accepted = await fetch(`${BASE}webhooks/whatsapp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hub-signature-256': signature },
+    body,
+  });
+  assert.equal(accepted.status, 200);
+  assert.equal(await accepted.text(), 'EVENT_RECEIVED');
+});
 
 test('SMTP-siz server: şifrə bərpası aydın 503 mesajı qaytarır (gizlədilmir)', async () => {
   const r = await pub('auth/forgot', { method: 'POST', body: { email: 'hr@p2.az' } });
@@ -76,6 +115,43 @@ test('hazırlıq: qeydiyyat, vakansiya, namizəd, müraciət', async () => {
   applicationId = apps.data[0].id;
   const me = await call('me');
   assert.ok(me.data.credit_costs.voice_interview > 0, 'P2 xərcləri /me-də görünməlidir');
+});
+
+test('WhatsApp: START → razılıq → ardıcıl cavablar → tamamlanma; imtina və dublikat hadisə', async () => {
+  const qs = await call('question-sets/generate', { method: 'POST', body: { vacancy_id: vacancyId, count: 3 } });
+  ok(qs);
+  const created = await call('interviews', { method: 'POST', body: { candidate_id: candidateId, vacancy_id: vacancyId, question_set_id: qs.data.id, mode: 'whatsapp' } });
+  ok(created, 201);
+  assert.ok(created.data.whatsapp_link);
+
+  const token = tokenOf(created.data.link);
+  const start = await postWhatsappMessage('wa-start-1', `START ${token}`);
+  assert.equal(start.status, 200);
+  assert.match(outboundWhatsapp().at(-1).text.body, /Davam etmək üçün/);
+  const duplicateStart = await postWhatsappMessage('wa-start-1', `START ${token}`);
+  assert.equal(duplicateStart.status, 200);
+  assert.equal(outboundWhatsapp().length, 1, 'eyni Meta hadisəsi ikinci cavab yaratmamalıdır');
+
+  assert.equal((await postWhatsappMessage('wa-consent-1', 'Bəli')).status, 200);
+  const started = await pub(`public/interviews/${token}`);
+  ok(started);
+  assert.equal(started.data.consent_given, true);
+  for (let i = 0; i < started.data.questions.length; i++) {
+    assert.equal((await postWhatsappMessage(`wa-answer-${i}`, `Bu sual üzrə konkret nümunə ${i + 1}.`)).status, 200);
+  }
+  const completed = await call(`interviews/${created.data.interview.id}`);
+  ok(completed);
+  assert.equal(completed.data.status, 'completed');
+  assert.equal(completed.data.answers.length, started.data.questions.length);
+
+  const declined = await call('interviews', { method: 'POST', body: { candidate_id: candidateId, vacancy_id: vacancyId, question_set_id: qs.data.id, mode: 'whatsapp' } });
+  ok(declined, 201);
+  const declinedToken = tokenOf(declined.data.link);
+  assert.equal((await postWhatsappMessage('wa-start-decline', `START ${declinedToken}`)).status, 200);
+  assert.equal((await postWhatsappMessage('wa-consent-decline', 'Xeyr')).status, 200);
+  const cancelled = await call(`interviews/${declined.data.interview.id}`);
+  ok(cancelled);
+  assert.equal(cancelled.data.status, 'cancelled');
 });
 
 test('səsli müsahibə: media yüklənir, transkript, follow-up, hesabat; ləğvdə kredit qaytarılır', async () => {

@@ -18,6 +18,7 @@ import * as exit from './modules/exit.js';
 import * as career from './modules/career.js';
 import * as risk from './modules/risk.js';
 import * as demo from './modules/demo.js';
+import * as whatsapp from './modules/whatsapp.js';
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const publicLimiter = rateLimit({ windowMs: 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false });
@@ -33,6 +34,17 @@ const b = (req) => req.body || {};
 
 // ---------- Public (token) ----------
 export function mountPublic(r) {
+  r.get('/webhooks/whatsapp', (req, res, next) => {
+    try {
+      res.type('text/plain').send(whatsapp.verifyWebhookToken(req.query['hub.mode'], req.query['hub.verify_token'], req.query['hub.challenge']));
+    } catch (e) { next(e); }
+  });
+  r.post('/webhooks/whatsapp', wrap(async (req, res) => {
+    if (!whatsapp.validSignature(req.rawBody, req.get('x-hub-signature-256'))) throw new HttpError(401, 'WhatsApp webhook imzası yanlışdır');
+    await whatsapp.receiveWebhook(req.body);
+    res.status(200).send('EVENT_RECEIVED');
+  }));
+
   // Səsli/video müsahibə cavabı
   r.post('/public/interviews/:token/media', aiPublicLimiter, mediaUpload.fields([{ name: 'audio', maxCount: 1 }, { name: 'video', maxCount: 1 }]), wrap(async (req, res) => {
     res.json(await media.saveAnswerMedia({ token: req.params.token, questionId: b(req).question_id, audio: req.files?.audio?.[0], video: req.files?.video?.[0], durationSec: b(req).duration_sec }));

@@ -582,7 +582,7 @@ async function viewMatching(preselect) {
 async function viewInterviews(preVacancy) {
   const [vacs, sets, ivs, cands] = await Promise.all([api('vacancies'), api('question-sets'), api('interviews'), api('candidates')]);
   $('#view').innerHTML = `
-  ${hero('💬', 'AI Interview Center', 'AI <span class="grad">müsahibə</span>', 'Yazılı, səsli və ya video format: sualları yaradın, redaktə edin, namizədə link göndərin — cavablar mətnə çevrilir, məzmun üzrə qiymətləndirilir və hesabat ATS-ə yazılır.')}
+  ${hero('💬', 'AI Interview Center', 'AI <span class="grad">müsahibə</span>', 'Yazılı, səsli, video və WhatsApp formatı: sualları yaradın, namizədə dəvət linki göndərin, cavabları məzmun üzrə qiymətləndirib hesabatı ATS-də izləyin.')}
   <div class="grid-tool">
     <div class="card"><h2><span class="ic">❓</span>Sual generatoru</h2>
       <label class="f">Vakansiya</label><select id="qg-vac"><option value="">— vəzifə adı ilə —</option>${vacs.map((v) => `<option value="${esc(v.id)}" ${v.id === preVacancy ? 'selected' : ''}>${esc(v.title)}</option>`).join('')}</select>
@@ -598,9 +598,9 @@ async function viewInterviews(preVacancy) {
     <div class="card"><h2><span class="ic">🔗</span>Müsahibə linki yarat</h2>
       <label class="f">Namizəd</label><select id="iv-cand">${cands.filter((c) => c.parse_status === 'ok').map((c) => `<option value="${esc(c.id)}">${esc(c.full_name || c.email || c.id)}</option>`).join('')}</select>
       <label class="f">Sual dəsti</label><select id="iv-qs">${sets.map((s) => `<option value="${esc(s.id)}" data-vac="${esc(s.vacancy_id || '')}">${esc(s.title)} (${s.count})</option>`).join('')}</select>
-      <label class="f">Format</label><div class="seg" id="iv-mode"><button type="button" class="on" data-mode="text">✍️ Yazılı</button><button type="button" data-mode="voice">🎙️ Səsli</button><button type="button" data-mode="video">🎥 Video</button></div>
+      <label class="f">Format</label><div class="seg" id="iv-mode"><button type="button" class="on" data-mode="text">✍️ Yazılı</button><button type="button" data-mode="voice">🎙️ Səsli</button><button type="button" data-mode="video">🎥 Video</button><button type="button" data-mode="whatsapp">WhatsApp</button></div>
       <div id="iv-media-opts" class="grid-2 hidden"><div><label class="f">Cavab limiti (saniyə)</label><input type="number" id="iv-ans" min="30" max="600" value="180"></div><div><label class="f">Dəqiqləşdirici suallar (maks.)</label><input type="number" id="iv-fu" min="0" max="5" value="2"></div></div>
-      <p class="muted small hidden" id="iv-media-note">Səs mətnə çevrilir və yalnız cavabın məzmunu təhlil olunur — aksent, ton və emosiya qiymətləndirilmir. Video AI-yə göndərilmir, yalnız HR baxa bilər və ${esc(String(ME.media_retention_days || 90))} gündən sonra silinir.</p>
+      <p class="muted small hidden" id="iv-media-note"></p>
       <div class="grid-2"><div><label class="f">Etibarlılıq (gün)</label><input type="number" id="iv-exp" min="1" max="30" value="7"></div><div><label class="f">Vaxt limiti (dəq, istəyə bağlı)</label><input type="number" id="iv-limit" min="5" max="240" placeholder="—"></div></div>
       <button class="btn pri block" style="margin-top:18px" id="iv-create" ${canEdit() && sets.length && cands.length ? '' : 'disabled'}>Link yarat <span id="iv-cost"></span></button>
       <div id="iv-link"></div>
@@ -611,7 +611,7 @@ async function viewInterviews(preVacancy) {
   </div>
   <div class="card" style="margin-top:20px"><h2><span class="ic">🗂️</span>Müsahibələr</h2>
     ${ivs.length ? `<div class="table-wrap"><table><thead><tr><th>Namizəd</th><th>Vakansiya</th><th>Format</th><th>Status</th><th>Ümumi bal</th><th>Tövsiyə</th><th>Tarix</th></tr></thead><tbody>
-      ${ivs.map((i) => `<tr class="click" data-iv="${esc(i.id)}"><td><b>${esc(i.candidate_name || '—')}</b></td><td>${esc(i.vacancy_title || '—')}</td><td>${({ text: '✍️ Yazılı', voice: '🎙️ Səsli', video: '🎥 Video' })[i.mode] || '✍️ Yazılı'}</td><td><span class="badge ${i.status === 'completed' ? 'g' : i.status === 'expired' || i.status === 'cancelled' ? 'r' : 'b'}">${esc(i.status)}</span></td><td>${scoreBadge(i.overall)}</td><td>${i.recommendation ? `<span class="badge ${REC[i.recommendation][1]}">${REC[i.recommendation][0]}</span>` : '—'}</td><td>${fmtDate(i.completed_at || i.created_at)}</td></tr>`).join('')}
+      ${ivs.map((i) => `<tr class="click" data-iv="${esc(i.id)}"><td><b>${esc(i.candidate_name || '—')}</b></td><td>${esc(i.vacancy_title || '—')}</td><td>${({ text: '✍️ Yazılı', voice: '🎙️ Səsli', video: '🎥 Video', whatsapp: 'WhatsApp' })[i.mode] || '✍️ Yazılı'}</td><td><span class="badge ${i.status === 'completed' ? 'g' : i.status === 'expired' || i.status === 'cancelled' ? 'r' : 'b'}">${esc(i.status)}</span></td><td>${scoreBadge(i.overall)}</td><td>${i.recommendation ? `<span class="badge ${REC[i.recommendation][1]}">${REC[i.recommendation][0]}</span>` : '—'}</td><td>${fmtDate(i.completed_at || i.created_at)}</td></tr>`).join('')}
     </tbody></table></div>` : '<div class="empty"><b>Hələ müsahibə yoxdur</b></div>'}
   </div>`;
 
@@ -629,12 +629,16 @@ async function viewInterviews(preVacancy) {
   let mode = 'text';
   $$('#iv-mode button').forEach((b) => b.addEventListener('click', () => {
     $$('#iv-mode button').forEach((x) => x.classList.remove('on')); b.classList.add('on'); mode = b.dataset.mode;
-    $('#iv-media-opts').classList.toggle('hidden', mode === 'text'); $('#iv-media-note').classList.toggle('hidden', mode === 'text');
+    $('#iv-media-opts').classList.toggle('hidden', mode === 'text' || mode === 'whatsapp');
+    $('#iv-media-note').classList.toggle('hidden', mode === 'text');
+    $('#iv-media-note').textContent = mode === 'whatsapp'
+      ? 'Namizəd WhatsApp söhbətini özü başladır. Razılıq ilk mesajda alınır; AI yalnız cavab məzmununu qiymətləndirir.'
+      : `Səs mətnə çevrilir və yalnız cavabın məzmunu təhlil olunur — aksent, ton və emosiya qiymətləndirilmir. Video AI-yə göndərilmir, yalnız HR baxa bilər və ${esc(String(ME.media_retention_days || 90))} gündən sonra silinir.`;
     $('#iv-cost').innerHTML = mode === 'text' ? '' : cost(`${mode}_interview`);
   }));
   $('#iv-create').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     const opt = $('#iv-qs').selectedOptions[0];
-    const out = await api('interviews', { method: 'POST', body: { candidate_id: $('#iv-cand').value, question_set_id: opt.value, vacancy_id: opt.dataset.vac || undefined, expires_days: Number($('#iv-exp').value), time_limit_min: Number($('#iv-limit').value) || null, mode, answer_limit_sec: mode === 'text' ? null : Number($('#iv-ans').value) || 180, max_followups: mode === 'text' ? 0 : Number($('#iv-fu').value) || 0 } });
+    const out = await api('interviews', { method: 'POST', body: { candidate_id: $('#iv-cand').value, question_set_id: opt.value, vacancy_id: opt.dataset.vac || undefined, expires_days: Number($('#iv-exp').value), time_limit_min: Number($('#iv-limit').value) || null, mode, answer_limit_sec: mode === 'text' || mode === 'whatsapp' ? null : Number($('#iv-ans').value) || 180, max_followups: mode === 'text' || mode === 'whatsapp' ? 0 : Number($('#iv-fu').value) || 0 } });
     showInviteBox(out);
   }));
   if (preVacancy && ivs.some((i) => i.id === preVacancy)) interviewDetail(preVacancy);
@@ -643,8 +647,13 @@ async function viewInterviews(preVacancy) {
 function showInviteBox(out) {
   const iv = out.interview;
   $('#iv-link').innerHTML = `<div class="notice g" style="margin-top:14px"><b>Link hazırdır</b> (${fmtDate(iv.expires_at)} tarixinədək etibarlıdır)<br><input type="text" readonly value="${esc(out.link)}" id="iv-url" style="margin-top:8px"></div>
+    ${iv.mode === 'whatsapp' ? out.whatsapp_link
+      ? `<div class="notice" style="margin-top:10px"><b>WhatsApp söhbət linki</b><br><a href="${esc(out.whatsapp_link)}" target="_blank" rel="noopener">WhatsApp-da aç</a><input type="text" readonly value="${esc(out.whatsapp_link)}" id="iv-wa-url" style="margin-top:8px"><button class="btn sm" id="iv-wa-copy" style="margin-top:8px">WhatsApp linkini kopyala</button></div>`
+      : '<div class="notice" style="margin-top:10px">WhatsApp bağlantısı hazır deyil. Railway secrets-də META_WA_BUSINESS_NUMBER və WhatsApp Cloud API dəyişənlərini qurun.</div>'
+      : ''}
     <div class="row" style="margin-top:10px"><button class="btn sm" id="iv-copy">Linki kopyala</button><button class="btn sm" id="iv-draft">Dəvət məktubu hazırla ${cost('email_draft')}</button></div><div id="iv-mail"></div>`;
   $('#iv-copy').addEventListener('click', async () => { await navigator.clipboard.writeText(out.link); toast('Kopyalandı'); });
+  $('#iv-wa-copy')?.addEventListener('click', async () => { await navigator.clipboard.writeText(out.whatsapp_link); toast('WhatsApp linki kopyalandı'); });
   $('#iv-draft').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     const d = await api('email/draft', { method: 'POST', body: { kind: 'interview_invite', candidate_id: iv.candidate_id, vacancy_id: iv.vacancy_id, link: out.link } });
     $('#iv-mail').innerHTML = `<label class="f">Mövzu</label><input type="text" id="m-sub" value="${esc(d.subject)}"><label class="f">Mətn (${esc(iv.candidate_email || 'e-poçt yoxdur')})</label><textarea id="m-body" style="min-height:180px">${esc(d.body)}</textarea>

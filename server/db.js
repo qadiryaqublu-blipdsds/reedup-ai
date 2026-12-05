@@ -276,6 +276,23 @@ const MIGRATIONS = [
     expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   `,
+  // 6 — Candidate-initiated WhatsApp interview conversations
+  `
+  CREATE TABLE interview_channel_sessions (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, interview_id TEXT NOT NULL UNIQUE REFERENCES interviews(id) ON DELETE CASCADE,
+    channel TEXT NOT NULL CHECK (channel IN ('whatsapp','phone')), recipient TEXT NOT NULL, provider_id TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('awaiting_consent','active','completed','stopped')),
+    last_message_id TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE UNIQUE INDEX idx_channel_session_active_sender
+    ON interview_channel_sessions(channel, provider_id, recipient) WHERE state IN ('awaiting_consent','active');
+  CREATE TABLE interview_channel_events (
+    id TEXT PRIMARY KEY, channel TEXT NOT NULL, provider_event_id TEXT NOT NULL UNIQUE,
+    interview_id TEXT NOT NULL REFERENCES interviews(id) ON DELETE CASCADE, action TEXT NOT NULL,
+    question_id TEXT, payload TEXT, status TEXT NOT NULL DEFAULT 'processing' CHECK (status IN ('processing','done')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), processed_at TEXT
+  );
+  `,
 ];
 
 export const mediaDir = path.join(config.dataDir, 'media');
