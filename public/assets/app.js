@@ -1,5 +1,6 @@
 // Reedup AI — HR paneli (asılılıqsız, hash routing). Bütün düymələr real API əməliyyatlarına bağlıdır.
 import { EXT_ROUTES, candidateP2 } from './p2p3.js';
+import { startLive, stopLive, refreshCounts, bindShell, renderForgot, renderReset, viewInbox, candidateMail, emailSettings } from './live.js';
 const API = new URL('api/', location.href.split('#')[0].replace(/[^/]*$/, '')).pathname;
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -21,7 +22,8 @@ async function api(path, { method = 'GET', body, form } = {}) {
   const isJson = (r.headers.get('content-type') || '').includes('json');
   const data = isJson ? await r.json() : await r.text();
   if (!r.ok) {
-    if (r.status === 401 && !path.startsWith('auth/')) { ME = null; renderAuth(); }
+    // Sessiya bitibsə giriş ekranı; artıq çıxış edilibsə (şifrə bərpası ekranı və s.) heç nə dəyişmir
+    if (r.status === 401 && !path.startsWith('auth/') && ME) { ME = null; renderAuth(); }
     const err = new Error((isJson && data.error) || `Xəta (${r.status})`);
     err.status = r.status; err.code = isJson ? data.code : null;
     throw err;
@@ -43,7 +45,7 @@ async function busy(btn, fn) {
   const html = btn.innerHTML;
   btn.disabled = true;
   btn.innerHTML = `<span class="spin"></span> Gözləyin…`;
-  try { return await fn(); } catch (e) { toast(e.message, true); } finally { btn.disabled = false; btn.innerHTML = html; refreshCredits(); }
+  try { return await fn(); } catch (e) { toast(e.message, true); } finally { btn.disabled = false; btn.innerHTML = html; if (ME) refreshCredits(); }
 }
 
 const cost = (svc) => (ME?.credit_costs?.[svc] ? `<span class="cost">${ME.credit_costs[svc]} kr</span>` : '');
@@ -51,7 +53,8 @@ const cost = (svc) => (ME?.credit_costs?.[svc] ? `<span class="cost">${ME.credit
 function ring(value, size = '') {
   const v = Math.max(0, Math.min(100, Number(value) || 0));
   const r = size ? 23 : 40; const c = 2 * Math.PI * r; const box = size ? 54 : 92;
-  return `<div class="ring ${size}"><svg width="${box}" height="${box}"><circle class="t" cx="${box / 2}" cy="${box / 2}" r="${r}"/><circle class="v" cx="${box / 2}" cy="${box / 2}" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - v / 100)}"/></svg><span>${value == null ? '—' : Math.round(v)}</span></div>`;
+  // --c: halqa boşdan dolmağa başlayır (CSS animasiyası)
+  return `<div class="ring ${size}"><svg width="${box}" height="${box}"><circle class="t" cx="${box / 2}" cy="${box / 2}" r="${r}"/><circle class="v" cx="${box / 2}" cy="${box / 2}" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - v / 100)}" style="--c:${c}"/></svg><span>${value == null ? '—' : Math.round(v)}</span></div>`;
 }
 const scoreBadge = (s) => (s == null ? '<span class="badge">—</span>' : `<span class="badge ${s >= 75 ? 'g' : s >= 50 ? 'y' : 'r'}">${s}/100</span>`);
 const hero = (icon, kicker, title, text, right = '') => `<section class="page-hero"><div><span class="kicker"><i></i>${esc(kicker)}</span><div class="title"><span class="hero-icon">${icon}</span><div><h1>${title}</h1><p>${esc(text)}</p></div></div></div>${right}</section>`;
@@ -71,16 +74,24 @@ function modal(html) {
 async function refreshCredits() {
   try { const c = await api('credits'); $('#credits').textContent = `${c.balance} kredit`; } catch { /* ignore */ }
 }
-async function refreshBell() {
-  try {
-    const n = (await api('notifications?unread=1')).unread;
-    $('#bell-n').textContent = n > 99 ? '99+' : String(n);
-    $('#bell-n').classList.toggle('hidden', !n);
-  } catch { /* ignore */ }
+const refreshBell = () => refreshCounts();
+
+// KPI rəqəmləri 0-dan son dəyərə qədər sayılır (yalnız tam ədədlər)
+function countUp(root) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  $$('.kpi b, .result-head .big', root).forEach((el) => {
+    const end = Number(el.textContent.trim());
+    if (!Number.isFinite(end) || !Number.isInteger(end) || end <= 0 || el.children.length) return;
+    const t0 = performance.now(); const dur = 700;
+    const step = (t) => { const k = Math.min(1, (t - t0) / dur); el.textContent = String(Math.round(end * (1 - (1 - k) ** 3))); if (k < 1) requestAnimationFrame(step); };
+    el.textContent = '0';
+    requestAnimationFrame(step);
+  });
 }
 
 // ---------- Auth ----------
 function renderAuth(mode = 'login') {
+  stopLive();
   $('#topbar').classList.add('hidden');
   $('#view').innerHTML = `
   <div class="auth">
@@ -102,9 +113,11 @@ function renderAuth(mode = 'login') {
         <label class="f">Şifrə</label><input type="password" name="password" required minlength="8" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}">
         <button class="btn pri block" style="margin-top:18px" type="submit">${mode === 'login' ? 'Daxil ol' : 'Qeydiyyatdan keç'}</button>
       </form>
+      ${mode === 'login' ? '<button type="button" class="link-btn" id="forgot" style="margin-top:14px">Şifrəni unutmusunuz?</button>' : ''}
     </div>
   </div>`;
   $$('[data-m]').forEach((b) => b.addEventListener('click', () => renderAuth(b.dataset.m)));
+  $('#forgot')?.addEventListener('click', () => renderForgot(() => renderAuth('login')));
   $('#auth-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
@@ -113,30 +126,47 @@ function renderAuth(mode = 'login') {
 }
 
 // ---------- Router ----------
-const ROUTES = { '': viewOverview, vacancies: viewVacancies, candidates: viewCandidates, matching: viewMatching, interviews: viewInterviews, assistant: viewAssistant, analytics: viewAnalytics, settings: viewSettings, ...EXT_ROUTES };
+const ROUTES = { '': viewOverview, vacancies: viewVacancies, candidates: viewCandidates, matching: viewMatching, interviews: viewInterviews, assistant: viewAssistant, analytics: viewAnalytics, settings: viewSettings, inbox: viewInbox, ...EXT_ROUTES };
+let routeSeq = 0;
 async function route() {
   if (!ME) return;
+  if (location.hash.startsWith('#reset=')) return boot();
+  const seq = ++routeSeq;
   const [name, ...rest] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/').map(decodeURIComponent);
-  $$('#nav a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === `#/${name}`));
-  $$('#nav .dd').forEach((d) => $('.dd-btn', d).classList.toggle('active', !!$('a.active', d)));
+  $$('#nav > a, #nav .dd-menu a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === `#/${name}`));
+  $$('#nav .dd').forEach((d) => { $('.dd-btn', d).classList.toggle('active', !!$('a.active', d)); d.classList.remove('open'); });
   document.activeElement?.blur?.();
-  refreshBell();
   const fn = ROUTES[name] || viewOverview;
-  $('#view').innerHTML = LOADER;
-  try { await fn(...rest); } catch (e) { $('#view').innerHTML = `<div class="empty"><b>Xəta</b>${esc(e.message)}</div>`; }
+  const view = $('#view');
+  view.classList.remove('enter');
+  view.innerHTML = LOADER;
   window.scrollTo(0, 0);
+  try { await fn(...rest); } catch (e) { if (seq === routeSeq) view.innerHTML = `<div class="empty"><b>Xəta</b>${esc(e.message)}</div>`; }
+  if (seq !== routeSeq) return; // istifadəçi artıq başqa səhifəyə keçib
+  void view.offsetWidth;
+  view.classList.add('enter');
+  countUp(view);
 }
-window.addEventListener('hashchange', route);
+// Başqa səhifəyə keçəndə açıq pəncərələr bağlanır (səhifə yeniləməsində isə qalır)
+window.addEventListener('hashchange', () => { $$('.modal-bg').forEach((m) => m.remove()); route(); });
 
+let shellBound = false;
 async function boot() {
-  try { ME = await api('me'); } catch { ME = null; return renderAuth(location.hash === '#register' ? 'register' : 'login'); }
+  const reset = location.hash.match(/^#reset=([A-Za-z0-9_-]{20,})$/)?.[1];
+  if (reset) return renderReset(reset, boot);
+  try { ME = null; ME = await api('me'); } catch { ME = null; return renderAuth(location.hash === '#register' ? 'register' : 'login'); }
   if (location.hash === '#register') history.replaceState(null, '', '#/');
+  if (!shellBound) { bindShell(); shellBound = true; }
   $('#topbar').classList.remove('hidden');
   $('#user-name').textContent = `${ME.user.name} · ${ME.company.name}`;
+  $('#user-name-m').textContent = `${ME.user.name} · ${ME.company.name}`;
   $('#credits').textContent = `${ME.company.credits} kredit`;
+  startLive();
   route();
 }
-$('#logout').addEventListener('click', async () => { await api('auth/logout', { method: 'POST' }); ME = null; renderAuth(); });
+const logout = async () => { stopLive(); await api('auth/logout', { method: 'POST' }); ME = null; document.body.classList.remove('nav-open'); $('#nav-scrim').classList.add('hidden'); renderAuth(); };
+$('#logout').addEventListener('click', logout);
+$('#logout-m').addEventListener('click', logout);
 
 const canEdit = () => ME?.user?.role !== 'viewer';
 
@@ -308,8 +338,10 @@ async function vacancyDetail(vid) {
 }
 
 // ---------- CV analizi ----------
-async function viewCandidates() {
+async function viewCandidates(openId) {
   const [vacs, cands] = await Promise.all([api('vacancies?status=open'), api('candidates')]);
+  // Bildirişdən gələn link (#/candidates/<id>) namizəd kartını birbaşa açır
+  if (openId) setTimeout(() => candidateDetail(openId).catch((e) => toast(e.message, true)), 0);
   $('#view').innerHTML = `
   ${hero('📄', 'AI CV Scoring & Analysis', 'CV <span class="grad">analizi</span>', 'PDF, DOC, DOCX — avtomatik strukturlaşdırma, dublikat aşkarlama və vakansiyaya 100 ballıq uyğunluq.')}
   <div class="grid-tool">
@@ -428,6 +460,7 @@ async function candidateDetail(cid, vacancyId = null) {
     <div id="cd-scores" class="stack" style="margin-top:12px">${c.scores.map((s) => `<div class="list-item"><span>${esc(s.vacancy_title)}</span><span class="row">${scoreBadge(s.score)}<button class="btn sm" data-score="${esc(s.id)}">Hesabat</button></span></div>`).join('')}</div>
     <div id="cd-score-detail"></div>
     <div id="cd-p2"></div>
+    <div id="cd-mail"></div>
     <h3>Məlumat və razılıq</h3>
     <label class="check"><input type="checkbox" id="cd-consent" ${c.consent_matching ? 'checked' : ''} ${canEdit() ? '' : 'disabled'}> Digər vakansiyalara uyğunlaşdırma razılığı</label>
     <div class="row" style="margin-top:12px"><button class="btn danger sm" id="cd-del" ${canEdit() ? '' : 'disabled'}>Namizədin bütün məlumatlarını sil</button></div>`);
@@ -450,6 +483,7 @@ async function candidateDetail(cid, vacancyId = null) {
   });
   if (c.scores[0]) showScore(c.scores.find((s) => s.vacancy_id === vacancyId)?.id || c.scores[0].id);
   candidateP2($('#cd-p2', m), c, vacs, () => $('#cd-vac', m).value);
+  candidateMail($('#cd-mail', m), c, () => $('#cd-vac', m).value).catch(() => {});
 }
 
 // ---------- Uyğunlaşdırma ----------
@@ -553,7 +587,7 @@ function showInviteBox(out) {
     const d = await api('email/draft', { method: 'POST', body: { kind: 'interview_invite', candidate_id: iv.candidate_id, vacancy_id: iv.vacancy_id, link: out.link } });
     $('#iv-mail').innerHTML = `<label class="f">Mövzu</label><input type="text" id="m-sub" value="${esc(d.subject)}"><label class="f">Mətn (${esc(iv.candidate_email || 'e-poçt yoxdur')})</label><textarea id="m-body" style="min-height:180px">${esc(d.body)}</textarea>
       <button class="btn pri block" style="margin-top:12px" id="m-send" ${ME.smtp && iv.candidate_email ? '' : 'disabled'}>Təsdiqlə və göndər</button>${ME.smtp ? '' : '<p class="muted small">SMTP qoşulmayıb — mətni kopyalayıb özünüz göndərin.</p>'}`;
-    $('#m-send')?.addEventListener('click', (ev) => busy(ev.currentTarget, async () => { await api('email/send', { method: 'POST', body: { candidate_id: iv.candidate_id, subject: $('#m-sub').value, body: $('#m-body').value } }); toast('Məktub göndərildi'); }));
+    $('#m-send')?.addEventListener('click', (ev) => busy(ev.currentTarget, async () => { await api('email/send', { method: 'POST', body: { candidate_id: iv.candidate_id, subject: $('#m-sub').value, body: $('#m-body').value, related: 'interview_invite' } }); toast('Məktub göndərildi'); }));
   }));
 }
 
@@ -725,17 +759,19 @@ async function viewSettings() {
       ${isOwner ? `<form id="st-team" style="margin-top:10px"><div class="grid-2"><input type="text" name="name" placeholder="Ad" required><input type="email" name="email" placeholder="E-poçt" required></div><div class="grid-2" style="margin-top:8px"><input type="password" name="password" placeholder="Müvəqqəti şifrə (8+)" minlength="8" required><select name="role"><option value="hr">HR</option><option value="viewer">Yalnız baxış</option><option value="owner">Sahib</option></select></div><button class="btn sm" style="margin-top:8px" type="submit">İstifadəçi əlavə et</button></form>` : ''}
     </div>
   </div>
+  ${canEdit() ? '<div class="card" style="margin-top:20px" id="st-email"><div class="rd-loading" style="padding:20px 0"><div class="track"><i></i></div></div></div>' : ''}
   ${canEdit() ? `<div class="card" style="margin-top:20px"><h2><span class="ic">🧾</span>AI istifadə və xərc (bu ay)</h2>
     ${logs.summary.length ? `<div class="table-wrap"><table><thead><tr><th>Xidmət</th><th>Çağırış</th><th>Giriş token</th><th>Çıxış token</th><th>Xərc (USD)</th><th>Kredit</th><th>Xəta</th></tr></thead><tbody>${logs.summary.map((s) => `<tr><td>${esc(s.service)}</td><td>${s.calls}</td><td>${s.input_tokens}</td><td>${s.output_tokens}</td><td>$${s.cost_usd}</td><td>${s.credits}</td><td>${s.errors}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Bu ay AI əməliyyatı yoxdur</div>'}
     <h3>Son çağırışlar</h3><div class="table-wrap"><table><thead><tr><th>Tarix</th><th>Xidmət</th><th>Model</th><th>Token</th><th>Müddət</th><th>Status</th></tr></thead><tbody>${logs.logs.slice(0, 25).map((l) => `<tr><td>${fmtDate(l.created_at)}</td><td>${esc(l.service)}</td><td class="mono">${esc(l.provider)}/${esc(l.model || '—')}</td><td>${l.input_tokens}/${l.output_tokens}</td><td>${l.duration_ms ?? '—'} ms</td><td>${l.status === 'ok' ? '<span class="badge g">ok</span>' : `<span class="badge r" title="${esc(l.error)}">xəta</span>`}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
   ${isOwner ? `<div class="card" style="margin-top:20px"><h2><span class="ic">🛡️</span>Audit jurnalı</h2><div class="table-wrap"><table><thead><tr><th>Tarix</th><th>İstifadəçi</th><th>Əməliyyat</th><th>Obyekt</th></tr></thead><tbody>${auditLog.slice(0, 40).map((a) => `<tr><td>${fmtDate(a.created_at)}</td><td>${esc(a.user_name || 'sistem')}</td><td class="mono">${esc(a.action)}</td><td class="mono">${esc(a.entity || '')} ${esc(a.entity_id || '')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
   bindDemo();
+  if ($('#st-email')) emailSettings($('#st-email')).catch((e) => { $('#st-email').innerHTML = `<div class="empty"><b>E-poçt</b>${esc(e.message)}</div>`; });
   $('#st-limit-save').addEventListener('click', (e) => busy(e.currentTarget, async () => { await api('settings/limits', { method: 'PUT', body: { monthly_credit_limit: $('#st-limit').value } }); toast('Limit saxlanıldı'); ME = await api('me'); }));
   $('#st-key').addEventListener('click', (e) => {
     if (ME.company.api_key_prefix && !confirm('Köhnə açar dərhal etibarsız olacaq. Davam edilsin?')) return;
     busy(e.currentTarget, async () => { const k = await api('settings/api-key', { method: 'POST' }); $('#st-key-out').innerHTML = `<div class="notice g" style="margin-top:10px"><b>Yeni açar:</b><br><span class="mono" style="word-break:break-all">${esc(k.api_key)}</span><br>${esc(k.note)}</div>`; ME = await api('me'); });
   });
-  $('#st-team')?.addEventListener('submit', (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('team', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast('İstifadəçi əlavə edildi'); route(); }); });
+  $('#st-team')?.addEventListener('submit', (e) => { e.preventDefault(); busy(e.submitter, async () => { const r = await api('team', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast(r.emailed ? 'İstifadəçi əlavə edildi, dəvət məktubu göndərildi' : 'İstifadəçi əlavə edildi'); route(); }); });
 }
 
 // P2/P3 modulları (p2p3.js) üçün ortaq köməkçilər

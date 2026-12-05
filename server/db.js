@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { config } from './config.js';
+import { publish } from './events.js';
 
 fs.mkdirSync(config.dataDir, { recursive: true });
 const dbFile = process.env.DB_FILE || path.join(config.dataDir, 'reedup-ai.db');
@@ -257,15 +258,39 @@ const MIGRATIONS = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (company_id, entity, entity_id)
   );
   `,
+  // 5 — E-poçt jurnalı (göndərilən və gələn məktublar), poçt qutusu vəziyyəti, şifrə bərpası
+  `
+  CREATE TABLE emails (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, direction TEXT NOT NULL CHECK (direction IN ('out','in')),
+    candidate_id TEXT REFERENCES candidates(id) ON DELETE SET NULL, related TEXT,
+    from_addr TEXT, to_addr TEXT, subject TEXT, body TEXT, message_id TEXT, in_reply_to TEXT,
+    status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('sent','failed','received')), error TEXT,
+    read_at TEXT, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX idx_emails ON emails(company_id, created_at);
+  CREATE INDEX idx_emails_cand ON emails(candidate_id);
+  CREATE INDEX idx_emails_msgid ON emails(message_id);
+  CREATE TABLE kv_state (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+  CREATE TABLE password_resets (
+    token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  `,
 ];
 
 export const mediaDir = path.join(config.dataDir, 'media');
 
 // Daxili bildiriş (HR paneli). dedupe_key eyni hadisənin təkrar yazılmasının qarşısını alır.
+// Yeni bildiriş açıq paneldə dərhal (SSE ilə) görünür.
 export function notify(companyId, { kind, title, body = null, link = null, dedupeKey = null, userId = null }) {
-  run('INSERT OR IGNORE INTO notifications (company_id, user_id, kind, title, body, link, dedupe_key) VALUES (?,?,?,?,?,?,?)',
+  const r = run('INSERT OR IGNORE INTO notifications (company_id, user_id, kind, title, body, link, dedupe_key) VALUES (?,?,?,?,?,?,?)',
     companyId, userId, kind, String(title).slice(0, 300), body ? String(body).slice(0, 2000) : null, link, dedupeKey);
+  if (r.changes) {
+    const n = db.prepare('SELECT id, kind, title, body, link, created_at FROM notifications WHERE id = ?').get(Number(r.lastInsertRowid));
+    publish(companyId, 'notification', { ...n, unread: unreadCount(companyId) });
+  }
 }
+export const unreadCount = (companyId) => db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE company_id = ? AND read_at IS NULL').get(companyId).n;
 
 function migrate() {
   db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');

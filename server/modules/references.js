@@ -98,7 +98,7 @@ export async function sendToReferee({ companyId, userId, refId, sendEmail: doSen
   if (doSend) {
     if (!smtpConfigured()) throw fail('SMTP qoşulmayıb — linki kopyalayıb özünüz göndərin', 409);
     if (!r.referee_email) throw fail('Referans şəxsin e-poçtu yoxdur', 400);
-    await sendEmail({ to: r.referee_email, subject, body });
+    await sendEmail({ to: r.referee_email, subject, body, companyId, candidateId: r.candidate_id, related: `reference:${refId}`, userId });
     emailed = true;
   }
   return { reference: getReference(companyId, refId), link, email: { subject, body }, emailed };

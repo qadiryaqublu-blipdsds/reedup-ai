@@ -71,8 +71,11 @@ export async function parseCV({ companyId, userId, text, ref }) {
     prompt: `CV mətni:\n"""\n${text.slice(0, 60000)}\n"""`,
     schema: PROFILE_SCHEMA,
   });
-  // Regex ehtiyatı: model e-poçt/telefonu buraxarsa
-  data.email ||= text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/)?.[0] ?? null;
+  // Regex ehtiyatı: model e-poçt/telefonu buraxarsa və ya səhv formatda qaytararsa (məktub göndərmək üçün ünvan düzgün olmalıdır)
+  const EMAIL = /[\w.+-]+@[\w-]+(\.[\w-]+)+/;
+  data.email = String(data.email || '').trim().toLowerCase();
+  if (!new RegExp(`^${EMAIL.source}$`).test(data.email)) data.email = text.match(EMAIL)?.[0]?.toLowerCase() ?? null;
+  if (!/\d{5,}/.test(String(data.phone || '').replace(/\D/g, ''))) data.phone = null;
   data.phone ||= text.match(/(\+?994|0)[\s-]?\(?\d{2}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}/)?.[0] ?? null;
   return data;
 }

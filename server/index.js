@@ -9,6 +9,7 @@ import { config, assertProductionConfig, ROOT } from './config.js';
 import './db.js';
 import { buildRouter, errorHandler } from './routes.js';
 import { startScheduler } from './modules/automation.js';
+import { startMailbox } from './modules/mailbox.js';
 
 assertProductionConfig();
 
@@ -90,4 +91,5 @@ app.use(errorHandler);
 app.listen(config.port, () => {
   console.log(`Reedup AI ${config.env} rejimində işləyir: http://localhost:${config.port}${base || '/'}  (AI: ${config.ai.provider})`);
   startScheduler();
+  startMailbox();
 });

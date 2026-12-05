@@ -83,6 +83,14 @@ curl -X POST https://reedup.az/ai/api/v1/applications/<application_id>/stage \
 
 Geri bildiriş üçün `.env`-də `OUTBOUND_WEBHOOK_URL` təyin edin: `cv.scored`, `interview.report_ready`, `application.stage_changed` hadisələri `X-Reedup-Signature` (HMAC-SHA256, `OUTBOUND_WEBHOOK_SECRET`) ilə göndərilir.
 
+## E-poçt və canlı bildirişlər
+
+- **Göndərmə (SMTP):** `SMTP_HOST`, `SMTP_PORT` (465 = TLS, 587 = STARTTLS), `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`. Məktublar HTML + mətn formatında gedir, hər biri `emails` cədvəlində saxlanılır. Test (DEMO, `example.com`) ünvanlarına göndərilmir.
+- **Qəbul (IMAP):** `IMAP_HOST`, `IMAP_PORT=993` (istifadəçi/şifrə boşdursa SMTP-dən götürülür). Qutu hər `IMAP_INTERVAL_SEC` saniyədə yoxlanılır; namizəd cavabı yazışma zəncirinə (In-Reply-To) və ya göndərənin ünvanına görə namizədə bağlanır, çatdırılmayan məktub "uğursuz" kimi işarələnir. Əlavə npm paketi tələb etmir.
+- **Canlı bildirişlər:** `GET /api/events` (Server-Sent Events). Bağlantı alınmasa panel hər 45 saniyədə sadə sorğuya keçir.
+- **Şifrə bərpası:** SMTP qurulubsa giriş ekranında "Şifrəni unutmusunuz?" işləyir (link 1 saat, bir dəfəlik; şifrə dəyişəndə köhnə sessiyalar bağlanır).
+- Yoxlama: Parametrlər → E-poçt → "Özümə test məktubu göndər" və "Gələnləri indi yoxla".
+
 ## Kreditlər
 
 Defolt qiymətlər (`server/config.js`, 1 kredit = 0.10 AZN ilkin təklif): CV balı 1, uyğunlaşdırma 2, vakansiya mətni 2, sual dəsti 2, müsahibə hesabatı 5, assistent mesajı 1, analitika şərhi 3, məktub 1. Yeni şirkət `CREDITS_SIGNUP_BONUS` qədər kredit alır. Kredit artırmaq (ödənişdən sonra) üçün serverdə:

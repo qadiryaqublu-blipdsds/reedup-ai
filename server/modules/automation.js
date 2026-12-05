@@ -2,7 +2,8 @@
 // Daxili əməliyyatlar (CV analizi, sual hazırlanması, bildiriş, tapşırıq) avtomatik icra olunur;
 // namizədə təsir edən əməliyyatlar (mərhələ dəyişmək, müsahibə dəvəti) yalnız "təsdiq gözləyən əməliyyat" kimi yaradılır.
 import { config } from '../config.js';
-import { one, all, run, id, json, notify } from '../db.js';
+import { one, all, run, id, json, notify, unreadCount } from '../db.js';
+import { publish } from '../events.js';
 import { scoreCandidate } from './cv.js';
 import { generateQuestions } from './interviews.js';
 import { cleanupExpiredMedia } from './media.js';
@@ -154,14 +155,17 @@ export function startScheduler() {
 }
 
 // ---------- Bildirişlər ----------
-export function listNotifications(companyId, { unread } = {}) {
+export function listNotifications(companyId, { unread, limit = 100 } = {}) {
   return {
-    unread: one('SELECT COUNT(*) AS n FROM notifications WHERE company_id = ? AND read_at IS NULL', companyId).n,
-    items: all(`SELECT id, kind, title, body, link, read_at, created_at FROM notifications WHERE company_id = ? ${unread ? 'AND read_at IS NULL' : ''} ORDER BY id DESC LIMIT 100`, companyId),
+    unread: unreadCount(companyId),
+    items: all(`SELECT id, kind, title, body, link, read_at, created_at FROM notifications WHERE company_id = ? ${unread ? 'AND read_at IS NULL' : ''} ORDER BY id DESC LIMIT ?`, companyId, Math.min(100, Math.max(1, Number(limit) || 100))),
   };
 }
 export function markRead(companyId, notifId = null) {
   if (notifId) run("UPDATE notifications SET read_at = datetime('now') WHERE company_id = ? AND id = ?", companyId, Number(notifId));
   else run("UPDATE notifications SET read_at = datetime('now') WHERE company_id = ? AND read_at IS NULL", companyId);
-  return { ok: true };
+  const unread = unreadCount(companyId);
+  // Eyni şirkətin digər açıq panellərində də sayğac yenilənir
+  publish(companyId, 'unread', { unread });
+  return { ok: true, unread };
 }

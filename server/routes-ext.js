@@ -160,7 +160,7 @@ export function mountPrivate(r) {
   // Təlim
   r.get('/training', (req, res) => res.json({ materials: trn.listMaterials(req.companyId), tests: trn.listKnowledgeTests(req.companyId), plans: trn.listPlans(req.companyId), attempts: trn.listAttempts(req.companyId), recommendations: trn.recommendations(req.companyId) }));
   r.get('/training/materials/:id', (req, res) => res.json(trn.getMaterial(req.companyId, req.params.id)));
-  r.post('/training/materials/generate', hr, aiLimiter, wrap(async (req, res) => res.json(await trn.generateMaterial({ companyId: req.companyId, userId: req.user.id, ...b(req) }))));
+  r.post('/training/materials/generate', hr, aiLimiter, wrap(async (req, res) => res.json(await trn.generateMaterial({ ...b(req), companyId: req.companyId, userId: req.user.id }))));
   r.post('/training/materials', hr, (req, res) => res.status(201).json(trn.saveMaterial(req.companyId, req.user.id, b(req))));
   r.put('/training/materials/:id', hr, (req, res) => res.json(trn.saveMaterial(req.companyId, req.user.id, b(req), req.params.id)));
   r.delete('/training/materials/:id', hr, (req, res) => res.json(trn.deleteMaterial(req.companyId, req.params.id)));

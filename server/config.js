@@ -128,6 +128,21 @@ export const config = {
     user: env('SMTP_USER', ''),
     pass: env('SMTP_PASS', ''),
     from: env('SMTP_FROM', 'Reedup <no-reply@reedup.az>'),
+    // Namizəd "Cavabla" basanda məktub bu ünvana gedir (IMAP ilə oxunan qutu). Boşdursa SMTP_USER.
+    replyTo: env('SMTP_REPLY_TO', ''),
+    // 465 → birbaşa TLS; 587 → STARTTLS. Self-signed sertifikatlı paylaşımlı hostinq üçün "false" edilə bilər.
+    rejectUnauthorized: env('SMTP_TLS_STRICT', 'true') !== 'false',
+  },
+  // Gələn məktublar (namizəd cavabları). Boşdursa SMTP dəyərləri istifadə olunur; IMAP_HOST boşdursa qəbul söndürülüb.
+  imap: {
+    host: env('IMAP_HOST', ''),
+    port: num('IMAP_PORT', 993),
+    user: env('IMAP_USER', env('SMTP_USER', '')),
+    pass: env('IMAP_PASS', env('SMTP_PASS', '')),
+    mailbox: env('IMAP_MAILBOX', 'INBOX'),
+    intervalSec: num('IMAP_INTERVAL_SEC', 120),
+    secure: env('IMAP_SECURE', 'true') !== 'false',
+    rejectUnauthorized: env('IMAP_TLS_STRICT', env('SMTP_TLS_STRICT', 'true')) !== 'false',
   },
 
   webhookUrl: env('OUTBOUND_WEBHOOK_URL', ''),
