@@ -56,6 +56,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   background: radial-gradient(60% 90% at 8% 0%, rgb(0 168 89 / 7%), transparent 70%), radial-gradient(50% 80% at 100% 0%, rgb(59 130 246 / 3.5%), transparent 70%), #fff;
   box-shadow: 0 1px 2px rgb(15 23 42 / 2%), 0 12px 36px -30px rgb(6 38 26 / 25%); }
 .page-hero::before { content: ""; position: absolute; inset: 0; z-index: -1; background-image: linear-gradient(rgb(11 27 43 / 4%) 1px, transparent 1px), linear-gradient(90deg, rgb(11 27 43 / 4%) 1px, transparent 1px); background-size: 34px 34px; mask-image: radial-gradient(70% 90% at 30% 20%, #000 30%, transparent 80%); }
+.page-hero::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(44% 120% at 0% 50%, rgb(0 168 89 / 8%), transparent 78%), radial-gradient(34% 110% at 100% 0%, rgb(59 130 246 / 5%), transparent 78%); background-size: 140% 100%, 120% 100%; background-position: 0 50%, 100% 0; animation: ai-wash 18s ease-in-out infinite alternate; }
+@keyframes ai-wash { to { background-position: 100% 50%, 0 100%; } }
 .page-hero .title { display: flex; align-items: center; gap: 16px; }
 .page-hero h1 { font-size: clamp(26px, 3.2vw, 38px); font-weight: 750; letter-spacing: -.03em; line-height: 1.16; color: var(--forest); }
 .page-hero p { margin: 9px 0 0; color: var(--muted); max-width: 620px; font-size: 14.5px; }
@@ -68,6 +70,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 /* ---------- Cards ---------- */
 .card { background: var(--card); border: 1px solid rgb(226 232 240 / 82%); border-radius: var(--r-md); padding: 22px; box-shadow: var(--shadow); }
+.card:not(.flat) { transition: box-shadow .2s, transform .2s var(--ease), border-color .2s; }
+.card:not(.flat):hover { transform: translateY(-2px); border-color: #b7e9d1; box-shadow: var(--shadow-hover); }
+.card:not(.flat):focus-within { border-color: #a7f3d0; }
 .card h2 { font-size: 17.5px; font-weight: 750; line-height: 1.35; display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 .card h2 .ic { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--mint); color: var(--strong); font-size: 16px; }
 .card h3 { font-size: 15px; font-weight: 750; line-height: 1.4; margin: 14px 0 8px; }
@@ -358,7 +363,7 @@ a.list-item:hover { border-color: #a7f3d0; background: var(--mint); }
 #view.enter .grid-4 > :nth-child(4) { animation-delay: .21s; }
 .ring .v { animation: ring-fill 1s var(--ease) both; }
 .bar i, .pbar i { transform-origin: left; animation: grow .8s var(--ease) both; }
-.card, .kpi { transition: box-shadow .2s, transform .2s var(--ease), border-color .2s; }
+.kpi { transition: box-shadow .2s, transform .2s var(--ease), border-color .2s; }
 .kpi:hover { transform: translateY(-2px); border-color: #a7f3d0; box-shadow: 0 16px 34px -22px rgb(6 38 26 / 45%); }
 a.list-item { transition: border-color .15s, background .15s, transform .15s var(--ease); }
 a.list-item:hover { transform: translateX(3px); }
