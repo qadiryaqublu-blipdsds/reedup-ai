@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
@@ -36,12 +37,30 @@ app.use(cookieParser());
 const pub = path.join(ROOT, 'public');
 const router = express.Router();
 router.use('/api', buildRouter());
-router.use('/assets', express.static(path.join(pub, 'assets'), { maxAge: '1h' }));
-router.get('/i/:token', (_req, res) => res.sendFile(path.join(pub, 'interview.html')));
+// Statik fayllar yaddaşdan verilir (cPanel/LiteSpeed lsnode fayl axınında 503 qaytarır).
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
+const fileCache = new Map();
+function sendStatic(res, file, maxAge = 0) {
+  let buf = fileCache.get(file);
+  if (!buf) {
+    try { buf = fs.readFileSync(file); } catch { return res.status(404).type('text/plain').send('Tapılmadı'); }
+    if (config.env === 'production') fileCache.set(file, buf);
+  }
+  res.set('Content-Type', TYPES[path.extname(file)] || 'application/octet-stream');
+  res.set('Cache-Control', maxAge ? `public, max-age=${maxAge}` : 'no-cache');
+  res.end(buf);
+}
+const assetsDir = path.join(pub, 'assets');
+router.get('/assets/*', (req, res) => {
+  const file = path.resolve(assetsDir, '.' + path.posix.normalize('/' + req.params[0]));
+  if (!file.startsWith(assetsDir + path.sep)) return res.status(404).end();
+  sendStatic(res, file, 3600);
+});
+router.get('/i/:token', (_req, res) => sendStatic(res, path.join(pub, 'interview.html')));
 router.get('/', (req, res) => {
   // Nisbi yollar (assets/, api/) üçün sonda "/" olmalıdır: /ai → /ai/
   if (base && !req.originalUrl.split('?')[0].endsWith('/')) return res.redirect(301, `${base}/`);
-  res.sendFile(path.join(pub, 'app.html'));
+  sendStatic(res, path.join(pub, 'app.html'));
 });
 router.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint tapılmadı' }));
 app.use(base || '/', router);
