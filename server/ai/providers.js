@@ -140,9 +140,9 @@ function mockValue(s, key = '') {
   switch (s.type) {
     case 'string': return s.enum ? s.enum[0] : `test ${key}`.trim();
     case 'number': return /score|overall|percent|match/i.test(key) ? 72 : 3;
-    case 'integer': return /score|overall|percent|match/i.test(key) ? 72 : 3;
+    case 'integer': return /score|overall|percent|match/i.test(key) ? 72 : key === 'answer' ? 0 : 3;
     case 'boolean': return false;
-    case 'array': return [mockValue(s.items, key), mockValue(s.items, key)];
+    case 'array': return [mockValue(s.items, key), mockValue(s.items, key), mockValue(s.items, key)];
     case 'object': return Object.fromEntries(Object.entries(s.properties).map(([k, v]) => [k, mockValue(v, k)]));
     default: return null;
   }
@@ -154,6 +154,58 @@ async function mock({ model, schema, prompt }) {
 }
 
 export const providers = { claude, gemini, openai, mock };
+
+// ---------------- Səs → mətn (transkripsiya) ----------------
+// Eyni interfeys: transcribe({ model, buffer, mimeType, language }) -> { text, usage, model }
+// Yalnız SƏS göndərilir (video heç vaxt AI-a ötürülmür) — üz ifadəsi/emosiya təhlili mümkün deyil.
+const LANG_NAME = { az: 'Azərbaycan', en: 'ingilis', ru: 'rus' };
+const TRANSCRIBE_PROMPT = (language) => `Bu səs yazısını sözbəsöz mətnə çevir (${LANG_NAME[language] || 'Azərbaycan'} dilində; danışan başqa dildə danışırsa, həmin dildə yaz). Yalnız deyilənləri yaz: şərh, xülasə, səs tonu, emosiya, aksent və danışanın xüsusiyyətləri barədə heç nə əlavə etmə. Səs yoxdursa və ya anlaşılmırsa boş mətn qaytar.`;
+
+const transcribers = {
+  async gemini({ model, buffer, mimeType, language }) {
+    const { GoogleGenAI } = await import('@google/genai');
+    geminiClient ??= new GoogleGenAI({ apiKey: config.ai.keys.gemini });
+    let res;
+    try {
+      res = await geminiClient.models.generateContent({
+        model,
+        contents: [{ role: 'user', parts: [{ inlineData: { mimeType: mimeType.split(';')[0], data: buffer.toString('base64') } }, { text: TRANSCRIBE_PROMPT(language) }] }],
+        config: { maxOutputTokens: 8000, responseMimeType: 'application/json', responseJsonSchema: { type: 'object', properties: { transcript: { type: 'string' } }, required: ['transcript'], additionalProperties: false } },
+      });
+    } catch (e) {
+      const status = Number(e?.status ?? e?.code) || undefined;
+      throw new AIError(`Gemini transkripsiya xətası (${status ?? 'şəbəkə'}): ${e.message}`, { retryable: status === undefined || isRetryableStatus(status), status: status === 429 ? 429 : 502 });
+    }
+    const data = parseJSON(res.text ?? '{"transcript":""}');
+    return { text: String(data.transcript || '').trim(), usage: { input: res.usageMetadata?.promptTokenCount ?? 0, output: res.usageMetadata?.candidatesTokenCount ?? 0 }, model };
+  },
+  async openai({ buffer, mimeType, language }) {
+    const { default: OpenAI, toFile } = await import('openai');
+    openaiClient ??= new OpenAI({ apiKey: config.ai.keys.openai, maxRetries: 0, timeout: config.ai.timeoutMs });
+    const model = config.ai.openaiTranscribeModel;
+    try {
+      const ext = /webm/.test(mimeType) ? 'webm' : /ogg/.test(mimeType) ? 'ogg' : /mp4|m4a/.test(mimeType) ? 'm4a' : 'wav';
+      const r = await openaiClient.audio.transcriptions.create({ file: await toFile(buffer, `answer.${ext}`, { type: mimeType }), model, language: ['az', 'en', 'ru'].includes(language) ? language : undefined });
+      return { text: String(r.text || '').trim(), usage: { input: Math.ceil(buffer.length / 1000), output: Math.ceil(String(r.text || '').length / 4) }, model };
+    } catch (e) {
+      throw new AIError(`OpenAI transkripsiya xətası (${e.status ?? 'şəbəkə'}): ${e.message}`, { retryable: e.status === undefined || isRetryableStatus(e.status), status: e.status === 429 ? 429 : 502 });
+    }
+  },
+  async mock({ buffer }) {
+    return { text: `Test transkripti (${buffer.length} bayt səs)`, usage: { input: 10, output: 10 }, model: 'mock-transcribe' };
+  },
+};
+
+// Claude səs qəbul etmir: transkripsiya üçün açarı olan Gemini və ya OpenAI istifadə olunur (AI_TRANSCRIBE_PROVIDER ilə seçilə bilər).
+export function resolveTranscriber() {
+  const preferred = config.ai.transcribeProvider || config.ai.provider;
+  const order = [preferred, 'gemini', 'openai'].filter((x, i, a) => a.indexOf(x) === i);
+  for (const name of order) {
+    if (!transcribers[name]) continue;
+    if (name === 'mock' || config.ai.keys[name]) return { name, fn: transcribers[name], model: name === 'gemini' ? config.ai.models.gemini.fast : name };
+  }
+  throw new AIError('Səs transkripsiyası üçün Gemini və ya OpenAI API açarı lazımdır (.env: GEMINI_API_KEY və ya OPENAI_API_KEY)', { status: 503, code: 'not_configured' });
+}
 
 export function resolveProvider() {
   const name = config.ai.provider;

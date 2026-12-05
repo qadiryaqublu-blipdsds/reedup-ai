@@ -1,7 +1,7 @@
 {
   "name": "reedup-ai",
   "version": "1.0.0",
-  "description": "Reedup AI Recruitment & HR Automation modulu (P1): CV Scoring, Candidate Matching, JD Generator, Interview Question Generator, AI Text Interview, Interview Report, HR Assistant, Recruitment Analytics",
+  "description": "Reedup AI Recruitment & HR Automation: P1 (CV scoring, matching, JD, interview, HR assistant, analytics), P2 (səsli/video müsahibə, psixometrik test, kompetensiya xəritəsi, əməkhaqqı, referans, avtomatlaşdırma agenti), P3 (onboarding, təlim, performans, exit interview, karyera köməkçisi, risk monitoru)",
   "private": true,
   "type": "module",
   "main": "server/index.js",

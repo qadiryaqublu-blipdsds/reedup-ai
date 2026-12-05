@@ -14,6 +14,7 @@ import * as ats from './modules/ats.js';
 import * as analytics from './modules/analytics.js';
 import * as assistant from './modules/assistant.js';
 import * as email from './modules/email.js';
+import * as ext from './routes-ext.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -73,6 +74,8 @@ export function buildRouter() {
   r.put('/public/interviews/:token/answers', publicLimiter, wrap(async (req, res) => res.json(iv.saveAnswers(req.params.token, req.body?.answers))));
   r.post('/public/interviews/:token/submit', publicLimiter, wrap(async (req, res) => res.json(await iv.submitInterview(req.params.token, req.body?.answers))));
 
+  ext.mountPublic(r);
+
   // ---------- İnteqrasiya API (mövcud Reedup backend-i üçün, X-Api-Key) ----------
   const integ = express.Router();
   integ.use(requireApiKey);
@@ -109,10 +112,11 @@ export function buildRouter() {
 
   // ---------- Daxil olmuş istifadəçi ----------
   r.use(requireUser);
+  ext.mountPrivate(r);
 
   r.get('/me', (req, res) => {
     const company = one('SELECT id, name, credits, monthly_credit_limit, api_key_prefix, created_at FROM companies WHERE id = ?', req.companyId);
-    res.json({ user: req.user, company: { ...company, month_usage: monthlyUsage(req.companyId) }, provider: config.ai.provider, smtp: email.smtpConfigured(), credit_costs: config.credits.cost });
+    res.json({ user: req.user, company: { ...company, month_usage: monthlyUsage(req.companyId) }, provider: config.ai.provider, smtp: email.smtpConfigured(), credit_costs: config.credits.cost, media_retention_days: config.media.retentionDays });
   });
 
   // Komanda
@@ -259,16 +263,12 @@ export function buildRouter() {
   r.put('/question-sets/:id', requireRole('hr'), wrap(async (req, res) => res.json(iv.updateQuestionSet(req.companyId, req.params.id, req.body || {}))));
   r.get('/interviews', (req, res) => res.json(iv.listInterviews(req.companyId, { vacancyId: req.query.vacancy_id, status: req.query.status })));
   r.post('/interviews', requireRole('hr'), wrap(async (req, res) => {
-    const out = iv.createInterview({ companyId: req.companyId, userId: req.user.id, candidateId: req.body?.candidate_id, vacancyId: req.body?.vacancy_id, questionSetId: req.body?.question_set_id, expiresDays: Number(req.body?.expires_days) || 7, timeLimitMin: Number(req.body?.time_limit_min) || null });
+    const out = iv.createInterview({ companyId: req.companyId, userId: req.user.id, candidateId: req.body?.candidate_id, vacancyId: req.body?.vacancy_id, questionSetId: req.body?.question_set_id, expiresDays: Number(req.body?.expires_days) || 7, timeLimitMin: Number(req.body?.time_limit_min) || null, mode: req.body?.mode || 'text', maxFollowups: Number(req.body?.max_followups) || 0, answerLimitSec: Number(req.body?.answer_limit_sec) || null });
     audit(req, 'interview.create', 'interview', out.interview.id);
     res.status(201).json({ interview: out.interview, link: out.link });
   }));
   r.get('/interviews/:id', (req, res, next) => { const x = iv.getInterview(req.companyId, req.params.id); x ? res.json(x) : next(new HttpError(404, 'Tapılmadı')); });
   r.post('/interviews/:id/report', requireRole('hr'), aiLimiter, wrap(async (req, res) => res.json(await iv.generateReport({ companyId: req.companyId, userId: req.user.id, interviewId: req.params.id }))));
-  r.post('/interviews/:id/cancel', requireRole('hr'), (req, res) => {
-    run("UPDATE interviews SET status = 'cancelled' WHERE id = ? AND company_id = ? AND status != 'completed'", req.params.id, req.companyId);
-    res.json(iv.getInterview(req.companyId, req.params.id));
-  });
   // Dəvət: əvvəl qaralama (AI), sonra HR "Göndər" düyməsi ilə təsdiqləyir
   r.post('/email/draft', requireRole('hr'), aiLimiter, wrap(async (req, res) => res.json(await email.draftEmail({ companyId: req.companyId, userId: req.user.id, ...req.body }))));
   r.post('/email/send', requireRole('hr'), wrap(async (req, res) => {

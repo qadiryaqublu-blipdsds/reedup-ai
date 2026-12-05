@@ -2,7 +2,7 @@
 // Bütün modullar AI-a YALNIZ bu funksiya ilə müraciət edir.
 import { config } from '../config.js';
 import { one, run, tx } from '../db.js';
-import { resolveProvider, AIError } from './providers.js';
+import { resolveProvider, resolveTranscriber, AIError } from './providers.js';
 import { validate } from './schema.js';
 
 export { AIError };
@@ -108,6 +108,55 @@ export async function aiCall({ companyId, userId = null, service, tier = 'smart'
   );
   if (lastErr instanceof AIError) throw lastErr;
   throw new AIError(`AI xidməti xətası: ${lastErr?.message || lastErr}`);
+}
+
+// Səs → mətn. Retry, loq və xərc uçotu aiCall ilə eynidir; kredit çıxılmır (müsahibə paketinə daxildir).
+export async function aiTranscribe({ companyId, userId = null, buffer, mimeType, language = 'az', ref = null }) {
+  let t;
+  try {
+    t = resolveTranscriber();
+  } catch (e) {
+    run('INSERT INTO ai_logs (company_id, user_id, service, provider, status, error, ref) VALUES (?,?,?,?,?,?,?)', companyId, userId, 'transcribe', config.ai.provider, 'error', e.message, ref);
+    throw e;
+  }
+  const started = Date.now();
+  let attempts = 0;
+  let lastErr;
+  while (attempts <= config.ai.maxRetries) {
+    attempts += 1;
+    try {
+      const out = await t.fn({ model: t.model, buffer, mimeType, language });
+      run(
+        'INSERT INTO ai_logs (company_id, user_id, service, provider, model, tier, input_tokens, output_tokens, cost_usd, credits, status, attempts, duration_ms, ref) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        companyId, userId, 'transcribe', t.name, out.model, 'fast', out.usage.input, out.usage.output, priceUsd(out.model, out.usage), 0, 'ok', attempts, Date.now() - started, ref,
+      );
+      return { text: out.text, meta: { provider: t.name, model: out.model } };
+    } catch (e) {
+      lastErr = e;
+      if (!(e instanceof AIError) || !e.retryable || attempts > config.ai.maxRetries) break;
+      await sleep(400 * 2 ** (attempts - 1) + Math.random() * 200);
+    }
+  }
+  run('INSERT INTO ai_logs (company_id, user_id, service, provider, model, tier, credits, status, error, attempts, duration_ms, ref) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+    companyId, userId, 'transcribe', t.name, t.model, 'fast', 0, 'error', String(lastErr?.message || lastErr).slice(0, 500), attempts, Date.now() - started, ref);
+  if (lastErr instanceof AIError) throw lastErr;
+  throw new AIError(`Transkripsiya xətası: ${lastErr?.message || lastErr}`);
+}
+
+// Ödənişli paket (məs. səsli müsahibə) üçün birbaşa kredit çıxılması — AI çağırışından asılı olmayaraq.
+export function chargeService(companyId, service, ref, userId = null) {
+  const cost = creditCost(service);
+  if (cost <= 0) return 0;
+  const company = one('SELECT credits, monthly_credit_limit FROM companies WHERE id = ?', companyId);
+  if (!company) throw new AIError('Şirkət tapılmadı', { status: 404 });
+  if (company.credits < cost) throw new AIError(`AI kredit balansı kifayət deyil (lazım: ${cost}, balans: ${company.credits})`, { status: 402, code: 'insufficient_credits' });
+  if (company.monthly_credit_limit && monthlyUsage(companyId) + cost > company.monthly_credit_limit) {
+    throw new AIError('Aylıq AI istifadə limiti dolub', { status: 402, code: 'monthly_limit' });
+  }
+  adjustCredits(companyId, -cost, `service:${service}`, ref, userId);
+  // aylıq istifadə hesablamasına düşməsi üçün loq
+  run('INSERT INTO ai_logs (company_id, user_id, service, provider, credits, status, ref) VALUES (?,?,?,?,?,?,?)', companyId, userId, service, 'package', cost, 'ok', ref);
+  return cost;
 }
 
 // Bütün promptlara əlavə olunan ədalətlilik qaydası.

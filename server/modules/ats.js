@@ -3,6 +3,7 @@
 import { AIError } from '../ai/service.js';
 import { one, all, run, id, json, tx } from '../db.js';
 import { webhook } from './webhook.js';
+import { deleteMediaForCandidate } from './media.js';
 
 export const STAGES = ['applied', 'screened', 'shortlisted', 'interview', 'offer', 'hired', 'rejected', 'withdrawn'];
 
@@ -118,8 +119,9 @@ export function createTask(companyId, userId, { title, due_date, related_entity,
 export function deleteCandidate(companyId, candidateId) {
   const c = one('SELECT id FROM candidates WHERE id = ? AND company_id = ?', candidateId, companyId);
   if (!c) throw new AIError('Namizəd tapılmadı', { status: 404 });
+  deleteMediaForCandidate(companyId, candidateId); // səs/video faylları diskdən
   tx(() => {
-    run('DELETE FROM candidates WHERE id = ?', candidateId); // cascade: applications, scores, interviews, reports
+    run('DELETE FROM candidates WHERE id = ?', candidateId); // cascade: applications, scores, interviews, reports, media, testlər, referanslar
     run("UPDATE ai_logs SET ref = 'deleted' WHERE company_id = ? AND ref LIKE ?", companyId, `${candidateId}%`);
   });
   return { deleted: true };

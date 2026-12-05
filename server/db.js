@@ -117,7 +117,148 @@ const MIGRATIONS = [
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   `,
+  // 2 — P2: səsli/video müsahibə, psixometrik test, kompetensiya xəritəsi, əməkhaqqı, referans, avtomatlaşdırma
+  `
+  ALTER TABLE interviews ADD COLUMN mode TEXT NOT NULL DEFAULT 'text';
+  ALTER TABLE interviews ADD COLUMN max_followups INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE interviews ADD COLUMN answer_limit_sec INTEGER;
+  ALTER TABLE companies ADD COLUMN automation_paused INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE applications ADD COLUMN offer_amount REAL;
+  ALTER TABLE applications ADD COLUMN offer_currency TEXT;
+  CREATE TABLE interview_media (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, interview_id TEXT NOT NULL REFERENCES interviews(id) ON DELETE CASCADE,
+    question_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('audio','video')), path TEXT NOT NULL, mime TEXT NOT NULL,
+    size INTEGER NOT NULL, duration_sec REAL, transcript TEXT, transcript_status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX idx_media_iv ON interview_media(interview_id);
+  CREATE TABLE assessment_tests (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, library_key TEXT, title TEXT NOT NULL, description TEXT,
+    dimensions TEXT NOT NULL, items TEXT NOT NULL, time_limit_min INTEGER NOT NULL DEFAULT 20,
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','approved','archived')), source TEXT NOT NULL DEFAULT 'library',
+    approved_by TEXT, approved_at TEXT, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE assessment_invites (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, test_id TEXT NOT NULL REFERENCES assessment_tests(id) ON DELETE CASCADE,
+    candidate_id TEXT NOT NULL REFERENCES candidates(id) ON DELETE CASCADE, vacancy_id TEXT REFERENCES vacancies(id) ON DELETE SET NULL,
+    token_hash TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'invited' CHECK (status IN ('invited','in_progress','completed','expired','cancelled')),
+    answers TEXT NOT NULL DEFAULT '{}', result TEXT, consent_at TEXT, started_at TEXT, deadline_at TEXT, completed_at TEXT, expires_at TEXT,
+    credits_charged INTEGER NOT NULL DEFAULT 0, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX idx_ainv ON assessment_invites(company_id, test_id);
+  CREATE TABLE competency_maps (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, candidate_id TEXT NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
+    vacancy_id TEXT REFERENCES vacancies(id) ON DELETE SET NULL, competencies TEXT NOT NULL, sources TEXT NOT NULL, summary TEXT,
+    provider TEXT, model TEXT, prompt_version TEXT, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE salary_bands (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, title TEXT NOT NULL, level TEXT, department TEXT,
+    min REAL NOT NULL, max REAL NOT NULL, currency TEXT NOT NULL DEFAULT 'AZN', kind TEXT NOT NULL DEFAULT 'internal' CHECK (kind IN ('internal','market')),
+    source_note TEXT, valid_from TEXT, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE reference_checks (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, candidate_id TEXT NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
+    vacancy_id TEXT REFERENCES vacancies(id) ON DELETE SET NULL, referee_name TEXT NOT NULL, referee_email TEXT, referee_phone TEXT,
+    referee_relation TEXT, referee_company TEXT, questions TEXT NOT NULL DEFAULT '[]', answers TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'awaiting_consent' CHECK (status IN ('awaiting_consent','ready','sent','completed','declined','cancelled','expired')),
+    consent_method TEXT, candidate_consent_at TEXT, referee_consent_at TEXT, candidate_token_hash TEXT UNIQUE, referee_token_hash TEXT UNIQUE,
+    report TEXT, expires_at TEXT, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), completed_at TEXT
+  );
+  CREATE TABLE automation_rules (
+    company_id TEXT NOT NULL, rule TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, params TEXT NOT NULL DEFAULT '{}',
+    updated_by TEXT, updated_at TEXT, PRIMARY KEY (company_id, rule)
+  );
+  CREATE TABLE automation_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, company_id TEXT NOT NULL, trigger TEXT NOT NULL, summary TEXT NOT NULL,
+    details TEXT, started_at TEXT NOT NULL DEFAULT (datetime('now')), finished_at TEXT
+  );
+  CREATE TABLE notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, company_id TEXT NOT NULL, user_id TEXT, kind TEXT NOT NULL, title TEXT NOT NULL,
+    body TEXT, link TEXT, dedupe_key TEXT, read_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE UNIQUE INDEX idx_notif_dedupe ON notifications(company_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+  CREATE INDEX idx_notif ON notifications(company_id, read_at);
+  `,
+  // 3 — P3: işçilər, onboarding, təlim, performans, exit interview, karyera köməkçisi, müsahibəyə hazırlıq
+  `
+  CREATE TABLE employees (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    candidate_id TEXT REFERENCES candidates(id) ON DELETE SET NULL, application_id TEXT,
+    full_name TEXT NOT NULL, email TEXT, position TEXT NOT NULL, department TEXT, manager_name TEXT, manager_email TEXT,
+    start_date TEXT, status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','left')), left_at TEXT,
+    created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX idx_emp ON employees(company_id, status);
+  CREATE TABLE onboarding_plans (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, employee_id TEXT NOT NULL UNIQUE REFERENCES employees(id) ON DELETE CASCADE,
+    phases TEXT NOT NULL, documents TEXT NOT NULL DEFAULT '[]', checklist TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','completed')), evaluation TEXT,
+    provider TEXT, model TEXT, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT
+  );
+  CREATE TABLE training_materials (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, title TEXT NOT NULL, topic TEXT, level TEXT, content TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'ai', created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE training_plans (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    title TEXT NOT NULL, gaps TEXT NOT NULL DEFAULT '[]', items TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','completed')), created_by TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT
+  );
+  CREATE TABLE knowledge_tests (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, material_id TEXT REFERENCES training_materials(id) ON DELETE SET NULL,
+    title TEXT NOT NULL, items TEXT NOT NULL, pass_score INTEGER NOT NULL DEFAULT 70, time_limit_min INTEGER NOT NULL DEFAULT 20,
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','approved','archived')), approved_by TEXT, created_by TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE test_attempts (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, test_id TEXT NOT NULL REFERENCES knowledge_tests(id) ON DELETE CASCADE,
+    employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE, token_hash TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'invited' CHECK (status IN ('invited','in_progress','completed','expired','cancelled')),
+    answers TEXT NOT NULL DEFAULT '{}', score INTEGER, passed INTEGER, details TEXT, started_at TEXT, deadline_at TEXT, completed_at TEXT,
+    expires_at TEXT, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE goals (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    title TEXT NOT NULL, kpi TEXT, target REAL, actual REAL, unit TEXT, period TEXT, weight REAL NOT NULL DEFAULT 1,
+    direction TEXT NOT NULL DEFAULT 'up' CHECK (direction IN ('up','down')), status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','done','dropped')),
+    note TEXT, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT
+  );
+  CREATE TABLE performance_reviews (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    period TEXT, kpi_summary TEXT NOT NULL, analysis TEXT NOT NULL, manager_note TEXT, provider TEXT, model TEXT,
+    created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE exit_interviews (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, employee_id TEXT REFERENCES employees(id) ON DELETE SET NULL,
+    department TEXT, position TEXT, tenure_months INTEGER, anonymous INTEGER NOT NULL DEFAULT 1, token_hash TEXT NOT NULL UNIQUE,
+    language TEXT NOT NULL DEFAULT 'az', questions TEXT NOT NULL, answers TEXT NOT NULL DEFAULT '[]', ratings TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'invited' CHECK (status IN ('invited','in_progress','completed','expired','cancelled')),
+    analysis TEXT, reason_category TEXT, consent_at TEXT, completed_at TEXT, expires_at TEXT, created_by TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX idx_exit ON exit_interviews(company_id, status);
+  CREATE TABLE career_links (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, candidate_id TEXT NOT NULL REFERENCES candidates(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE, target_role TEXT, credit_cap INTEGER NOT NULL DEFAULT 30, credits_used INTEGER NOT NULL DEFAULT 0,
+    consent_at TEXT, data TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked','expired')),
+    expires_at TEXT, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE prep_sessions (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, career_link_id TEXT NOT NULL REFERENCES career_links(id) ON DELETE CASCADE,
+    role TEXT NOT NULL, language TEXT NOT NULL DEFAULT 'az', questions TEXT NOT NULL, answers TEXT NOT NULL DEFAULT '[]', feedback TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), completed_at TEXT
+  );
+  `,
 ];
+
+export const mediaDir = path.join(config.dataDir, 'media');
+
+// Daxili bildiriş (HR paneli). dedupe_key eyni hadisənin təkrar yazılmasının qarşısını alır.
+export function notify(companyId, { kind, title, body = null, link = null, dedupeKey = null, userId = null }) {
+  run('INSERT OR IGNORE INTO notifications (company_id, user_id, kind, title, body, link, dedupe_key) VALUES (?,?,?,?,?,?,?)',
+    companyId, userId, kind, String(title).slice(0, 300), body ? String(body).slice(0, 2000) : null, link, dedupeKey);
+}
 
 function migrate() {
   db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');

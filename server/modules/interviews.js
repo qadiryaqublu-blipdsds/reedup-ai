@@ -1,6 +1,6 @@
 // 3.4 Interview Question Generator, 3.1 AI Text Interview, 3.5 AI Interview Report
 import crypto from 'node:crypto';
-import { aiCall, FAIRNESS_RULES, AIError } from '../ai/service.js';
+import { aiCall, FAIRNESS_RULES, AIError, chargeService, adjustCredits } from '../ai/service.js';
 import { S } from '../ai/schema.js';
 import { config } from '../config.js';
 import { one, all, run, id, json, tx } from '../db.js';
@@ -72,22 +72,45 @@ export function updateQuestionSet(companyId, qsId, { title, questions }) {
 }
 
 // ---------- Text Interview ----------
-export function createInterview({ companyId, userId, candidateId, vacancyId, questionSetId, expiresDays = 7, timeLimitMin = null }) {
+export const MODES = { text: 'Yazılı', voice: 'Səsli', video: 'Video' };
+const MODE_SERVICE = { voice: 'voice_interview', video: 'video_interview' };
+
+export function createInterview({ companyId, userId, candidateId, vacancyId, questionSetId, expiresDays = 7, timeLimitMin = null, mode = 'text', maxFollowups = 0, answerLimitSec = null }) {
   const c = one('SELECT id, full_name, email FROM candidates WHERE id = ? AND company_id = ?', candidateId, companyId);
   if (!c) throw new AIError('Namizəd tapılmadı', { status: 404 });
   const qs = getQuestionSet(companyId, questionSetId);
   if (!qs) throw new AIError('Sual dəsti tapılmadı', { status: 404 });
+  if (!MODES[mode]) throw new AIError('Naməlum müsahibə formatı', { status: 400 });
   const vId = vacancyId || qs.vacancy_id || null;
   const app = vId ? one('SELECT id FROM applications WHERE candidate_id = ? AND vacancy_id = ?', candidateId, vId) : null;
   const token = crypto.randomBytes(24).toString('base64url');
   const ivId = id('iv');
   const expires = new Date(Date.now() + Math.max(1, Math.min(30, expiresDays)) * 86400000).toISOString();
+  const followups = mode === 'text' ? 0 : Math.max(0, Math.min(5, Number(maxFollowups) || 0));
+  const limitSec = mode === 'text' ? null : Math.max(30, Math.min(600, Number(answerLimitSec) || 180));
+  // Səsli/video müsahibə paket qiymətinə daxildir (transkripsiya, əlavə suallar, hesabat)
+  if (MODE_SERVICE[mode]) chargeService(companyId, MODE_SERVICE[mode], ivId, userId);
   run(
-    'INSERT INTO interviews (id, company_id, candidate_id, vacancy_id, application_id, question_set_id, questions, token_hash, language, time_limit_min, expires_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+    'INSERT INTO interviews (id, company_id, candidate_id, vacancy_id, application_id, question_set_id, questions, token_hash, language, time_limit_min, expires_at, created_by, mode, max_followups, answer_limit_sec) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     ivId, companyId, candidateId, vId, app?.id ?? null, qs.id, JSON.stringify(qs.questions.map(({ id: qid, category, question }) => ({ id: qid, category, question }))),
-    sha256(token), qs.language, timeLimitMin, expires, userId,
+    sha256(token), qs.language, timeLimitMin, expires, userId, mode, followups, limitSec,
   );
   return { interview: getInterview(companyId, ivId), link: interviewLink(token), token };
+}
+
+// Ləğv: namizəd hələ başlamayıbsa səsli/video paket krediti geri qaytarılır
+export function cancelInterview(companyId, userId, ivId) {
+  const iv = one('SELECT * FROM interviews WHERE id = ? AND company_id = ?', ivId, companyId);
+  if (!iv) throw new AIError('Müsahibə tapılmadı', { status: 404 });
+  if (iv.status === 'completed') throw new AIError('Tamamlanmış müsahibə ləğv edilə bilməz', { status: 409 });
+  if (iv.status === 'cancelled') return getInterview(companyId, ivId);
+  run("UPDATE interviews SET status = 'cancelled' WHERE id = ?", ivId);
+  let refunded = 0;
+  if (MODE_SERVICE[iv.mode] && !iv.consent_at) {
+    refunded = config.credits.cost[MODE_SERVICE[iv.mode]] || 0;
+    if (refunded) adjustCredits(companyId, refunded, `refund:${MODE_SERVICE[iv.mode]}`, ivId, userId);
+  }
+  return { ...getInterview(companyId, ivId), refunded };
 }
 
 export const interviewLink = (token) => `${config.publicUrl}${config.basePath}/i/${token}`;
@@ -100,7 +123,8 @@ export function getInterview(companyId, ivId) {
   if (!iv) return null;
   const { token_hash, ...rest } = iv;
   const report = one('SELECT * FROM interview_reports WHERE interview_id = ?', ivId);
-  return { ...rest, questions: json(iv.questions, []), answers: json(iv.answers, []), report: report ? formatReport(report) : null };
+  const media = iv.mode === 'text' ? [] : all('SELECT id, question_id, kind, mime, size, duration_sec, transcript_status FROM interview_media WHERE interview_id = ? ORDER BY created_at', ivId);
+  return { ...rest, mode_label: MODES[iv.mode] || iv.mode, questions: json(iv.questions, []), answers: json(iv.answers, []), media, report: report ? formatReport(report) : null };
 }
 
 // Namizəd tərəfi (token ilə)
@@ -124,9 +148,11 @@ export function publicInterview(token) {
     company: company?.name, vacancy: v?.title ?? null, candidate_first_name: (c?.full_name || '').split(' ')[0] || null,
     status: iv.status, consent_given: !!iv.consent_at, language: iv.language, time_limit_min: iv.time_limit_min,
     started_at: iv.started_at, expires_at: iv.expires_at,
-    questions: iv.consent_at ? json(iv.questions, []) : [],
-    question_count: json(iv.questions, []).length,
-    answers: iv.status === 'completed' ? [] : json(iv.answers, []),
+    mode: iv.mode, answer_limit_sec: iv.answer_limit_sec, max_followups: iv.max_followups,
+    questions: iv.consent_at ? json(iv.questions, []).map(({ id: qid, question, followup_of }) => ({ id: qid, question, followup: !!followup_of })) : [],
+    question_count: json(iv.questions, []).filter((q) => !q.followup_of).length,
+    // səsli/video rejimdə namizədə yalnız hansı suallara cavab verildiyi göstərilir (transkript göstərilmir)
+    answers: iv.status === 'completed' ? [] : iv.mode === 'text' ? json(iv.answers, []) : json(iv.answers, []).map((a) => ({ question_id: a.question_id, answered: true })),
   };
 }
 
@@ -156,7 +182,11 @@ export async function submitInterview(token, answers) {
   const iv = byToken(token);
   if (!iv.consent_at) throw new AIError('Əvvəlcə razılıq verilməlidir', { status: 409 });
   if (iv.status === 'completed') throw new AIError('Müsahibə artıq tamamlanıb', { status: 409 });
-  const clean = sanitizeAnswers(iv, answers);
+  // Səsli/video rejimdə cavablar serverdə saxlanılan transkriptlərdir (namizəd mətni dəyişə bilməz)
+  const clean = iv.mode === 'text' ? sanitizeAnswers(iv, answers) : json(iv.answers, []);
+  if (iv.mode !== 'text' && one("SELECT 1 FROM interview_media WHERE interview_id = ? AND kind = 'audio' AND transcript_status = 'pending'", iv.id)) {
+    throw new AIError('Cavablar hələ emal olunur, bir neçə saniyə sonra yenidən cəhd edin', { status: 409 });
+  }
   if (clean.filter((a) => a.answer.trim().length > 0).length === 0) throw new AIError('Ən azı bir suala cavab verin', { status: 400 });
   if (iv.time_limit_min && iv.started_at && Date.now() - new Date(iv.started_at + 'Z').getTime() > (iv.time_limit_min + 2) * 60000) {
     // vaxt bitdikdən sonra da cavablar qəbul olunur, amma qeyd edilir
@@ -209,11 +239,15 @@ export async function generateReport({ companyId, userId, interviewId }) {
   const v = iv.vacancy_id ? one('SELECT * FROM vacancies WHERE id = ?', iv.vacancy_id) : null;
   const qs = json(iv.questions, []);
   const ans = Object.fromEntries(json(iv.answers, []).map((a) => [a.question_id, a.answer]));
-  const transcript = qs.map((q) => `[${q.id}] (${CATEGORIES[q.category] || q.category}) SUAL: ${q.question}\nCAVAB: ${(ans[q.id] || '').trim() || '(cavab yoxdur)'}`).join('\n\n');
+  const transcript = qs.map((q) => `[${q.id}] (${CATEGORIES[q.category] || q.category}${q.followup_of ? `, ${q.followup_of} sualına əlavə sual` : ''}) SUAL: ${q.question}\nCAVAB: ${(ans[q.id] || '').trim() || '(cavab yoxdur)'}`).join('\n\n');
+  const spoken = iv.mode !== 'text'
+    ? '\nCavablar səs yazısından avtomatik mətnə çevrilib: tələffüz, transkripsiya xətaları, pauzalar, səs tonu, aksent, emosiya və danışıq tərzi QİYMƏTLƏNDİRİLMİR — yalnız deyilən fikirlərin məzmunu.'
+    : '';
 
   const { data, meta } = await aiCall({
-    companyId, userId, service: 'interview_report', tier: 'smart', ref: interviewId, maxTokens: 8000,
-    system: `Sən struktur müsahibə cavablarını qiymətləndirən HR ekspertisən. Yalnız cavabların MƏZMUNUNA əsaslan; yazı üslubu, qrammatika və dil səviyyəsi peşəkar biliyə aid deyilsə bal azaltma. Hər kompetensiya üçün hansı sualların cavabına əsaslandığını göstər. Sübut yoxdursa score=null qoy. Cavab Azərbaycan dilində.\n${FAIRNESS_RULES}`,
+    // səsli/video müsahibədə hesabat paket qiymətinə daxildir
+    companyId, userId, service: 'interview_report', tier: 'smart', ref: interviewId, maxTokens: 8000, charge: iv.mode === 'text',
+    system: `Sən struktur müsahibə cavablarını qiymətləndirən HR ekspertisən. Yalnız cavabların MƏZMUNUNA əsaslan; yazı üslubu, qrammatika və dil səviyyəsi peşəkar biliyə aid deyilsə bal azaltma. Hər kompetensiya üçün hansı sualların cavabına əsaslandığını göstər. Sübut yoxdursa score=null qoy. Cavab Azərbaycan dilində.${spoken}\n${FAIRNESS_RULES}`,
     prompt: `${v ? vacancyBrief(v) : 'Vakansiya göstərilməyib'}\n\nMÜSAHİBƏ TRANSKRİPTİ:\n${transcript.slice(0, 80000)}`,
     schema: REPORT_SCHEMA,
   });
@@ -247,7 +281,7 @@ function formatReport(r) {
 
 export function listInterviews(companyId, { vacancyId, status } = {}) {
   return all(
-    `SELECT i.id, i.status, i.created_at, i.completed_at, i.expires_at, c.full_name AS candidate_name, v.title AS vacancy_title, i.vacancy_id, i.candidate_id,
+    `SELECT i.id, i.status, i.mode, i.created_at, i.completed_at, i.expires_at, c.full_name AS candidate_name, v.title AS vacancy_title, i.vacancy_id, i.candidate_id,
             r.overall, r.recommendation
      FROM interviews i JOIN candidates c ON c.id = i.candidate_id LEFT JOIN vacancies v ON v.id = i.vacancy_id
      LEFT JOIN interview_reports r ON r.interview_id = i.id

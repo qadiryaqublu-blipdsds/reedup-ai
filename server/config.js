@@ -48,6 +48,9 @@ export const config = {
       gemini: env('GEMINI_API_KEY', ''),
       openai: env('OPENAI_API_KEY', ''),
     },
+    // Səs → mətn: claude səs qəbul etmədiyi üçün gemini/openai istifadə olunur. Boşdursa: əsas provayder, sonra açarı olan.
+    transcribeProvider: env('AI_TRANSCRIBE_PROVIDER', ''),
+    openaiTranscribeModel: env('OPENAI_TRANSCRIBE_MODEL', 'gpt-4o-mini-transcribe'),
     claudeFallbacks: env('CLAUDE_FALLBACKS', 'default'), // "off" ilə söndürülür
     maxRetries: num('AI_MAX_RETRIES', 2),
     timeoutMs: num('AI_TIMEOUT_MS', 120000),
@@ -77,7 +80,38 @@ export const config = {
       assistant: 1,
       analytics_insight: 3,
       email_draft: 1,
+      // P2 (sənəddəki qiymətlər: 20 səsli = 40 AZN, 10 video = 50 AZN, psixometrik test 2 AZN/namizəd)
+      voice_interview: 20,
+      video_interview: 50,
+      transcribe: 0,         // müsahibə paketinə daxildir
+      followup: 0,           // müsahibə paketinə daxildir
+      assessment: 20,
+      assessment_generate: 2,
+      competency_map: 3,
+      salary_explain: 1,
+      reference_questions: 1,
+      reference_report: 3,
+      // P3
+      onboarding_plan: 3,
+      onboarding_eval: 2,
+      training_plan: 3,
+      training_material: 3,
+      knowledge_test: 2,
+      performance_analysis: 3,
+      exit_interview: 5,     // namizəd/işçi tərəfli təhlil daxil
+      exit_trends: 3,
+      career_portal: 10,     // namizəd üçün karyera köməkçisi linki (daxilində AI limiti credit_cap ilə)
+      career_ai: 0,          // portal daxili çağırışlar link limitindən çıxılır
+      risk_insight: 3,
     },
+  },
+  // Səsli/video cavab faylları üçün saxlama müddəti (gün) və ölçü limiti
+  media: {
+    retentionDays: num('MEDIA_RETENTION_DAYS', 180),
+    maxUploadMb: num('MAX_MEDIA_MB', 40),
+  },
+  automation: {
+    intervalMin: num('AUTOMATION_INTERVAL_MIN', 15),
   },
 
   smtp: {
