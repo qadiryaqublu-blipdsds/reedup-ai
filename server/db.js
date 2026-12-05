@@ -322,6 +322,55 @@ const MIGRATIONS = [
   CREATE INDEX idx_interview_participants ON interview_participants(interview_id);
   CREATE INDEX idx_interview_evaluations ON interview_evaluations(company_id, interview_id);
   `,
+  // 8 — authorized job-feed aggregation, moderation, provenance, and run history
+  `
+  CREATE TABLE aggregator_sources (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    source_key TEXT NOT NULL, feed_url TEXT NOT NULL, feed_format TEXT NOT NULL CHECK (feed_format IN ('rss','atom','json')),
+    api_key_env TEXT, field_map TEXT NOT NULL DEFAULT '{}',
+    terms_url TEXT NOT NULL, rights_basis TEXT NOT NULL CHECK (rights_basis IN ('official_rss','official_api','written_permission')),
+    rights_note TEXT NOT NULL, rights_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (rights_confirmed IN (0,1)),
+    enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
+    poll_interval_min INTEGER NOT NULL DEFAULT 360 CHECK (poll_interval_min BETWEEN 15 AND 1440),
+    last_attempt_at TEXT, last_success_at TEXT, last_error TEXT,
+    created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(company_id, source_key), UNIQUE(id, company_id)
+  );
+  CREATE INDEX idx_aggregator_sources_due ON aggregator_sources(enabled, rights_confirmed, last_attempt_at);
+
+  CREATE TABLE aggregator_jobs (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL, title TEXT NOT NULL, employer TEXT, location TEXT, employment_type TEXT,
+    description TEXT, salary_min REAL, salary_max REAL, currency TEXT, published_at TEXT,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','expired','removed')),
+    moderated_by TEXT REFERENCES users(id) ON DELETE SET NULL, moderated_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(company_id, fingerprint), UNIQUE(id, company_id)
+  );
+  CREATE INDEX idx_aggregator_jobs_status ON aggregator_jobs(company_id, status, published_at);
+
+  CREATE TABLE aggregator_job_sources (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL,
+    job_id TEXT NOT NULL, source_id TEXT NOT NULL, external_id TEXT, canonical_url TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY(job_id, company_id) REFERENCES aggregator_jobs(id, company_id) ON DELETE CASCADE,
+    FOREIGN KEY(source_id, company_id) REFERENCES aggregator_sources(id, company_id) ON DELETE CASCADE,
+    UNIQUE(source_id, external_id), UNIQUE(source_id, canonical_url)
+  );
+  CREATE INDEX idx_aggregator_job_sources_job ON aggregator_job_sources(company_id, job_id, last_seen_at);
+
+  CREATE TABLE aggregator_runs (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL REFERENCES aggregator_sources(id) ON DELETE CASCADE,
+    trigger TEXT NOT NULL CHECK (trigger IN ('manual','schedule')),
+    status TEXT NOT NULL CHECK (status IN ('running','succeeded','failed')),
+    found_count INTEGER NOT NULL DEFAULT 0, imported_count INTEGER NOT NULL DEFAULT 0,
+    updated_count INTEGER NOT NULL DEFAULT 0, skipped_count INTEGER NOT NULL DEFAULT 0,
+    error TEXT, started_at TEXT NOT NULL DEFAULT (datetime('now')), finished_at TEXT
+  );
+  CREATE INDEX idx_aggregator_runs_source ON aggregator_runs(company_id, source_id, id DESC);
+  `,
 ];
 
 export const mediaDir = path.join(config.dataDir, 'media');

@@ -1,0 +1,171 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reedup-aggregator-test-'));
+process.env.NODE_ENV = 'test';
+process.env.DATA_DIR = dataDir;
+process.env.DB_FILE = path.join(dataDir, 'aggregator.sqlite');
+
+const { run, db } = await import('../server/db.js');
+const aggregator = await import('../server/modules/job-aggregator.js');
+
+before(() => {
+  run("INSERT INTO companies (id, name) VALUES ('co_agg_test', 'Aggregator test')");
+  run("INSERT INTO companies (id, name) VALUES ('co_agg_other', 'Other tenant')");
+});
+
+after(() => {
+  db.close();
+  try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* Windows file lock cleanup is deferred to the OS. */ }
+});
+
+const sourceInput = (overrides = {}) => ({
+  source_key: 'boss_az',
+  feed_url: 'https://boss.az/rss/jobs.xml',
+  feed_format: 'rss',
+  terms_url: 'https://boss.az/terms',
+  rights_basis: 'official_rss',
+  rights_note: 'Rəsmi RSS şərtləri yenidən dərcə icazə verir.',
+  rights_confirmed: true,
+  enabled: false,
+  poll_interval_min: 360,
+  field_map: {},
+  ...overrides,
+});
+
+test('RSS parser maps job fields and strips markup', () => {
+  const parsed = aggregator.parseXmlFeed(`<?xml version="1.0"?>
+    <rss><channel><item><guid>j-1</guid><title><![CDATA[İT <b>mütəxəssisi</b>]]></title>
+    <company>Şirkət &amp; Co</company><location>Bakı</location>
+    <link>https://boss.az/vacancies/1?utm_source=feed</link>
+    <description><![CDATA[<p>Node.js və API</p>]]></description>
+    <pubDate>2026-12-01T10:00:00Z</pubDate></item></channel></rss>`);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].title, 'İT mütəxəssisi');
+  assert.equal(parsed[0].employer, 'Şirkət & Co');
+  assert.equal(parsed[0].description, 'Node.js və API');
+  assert.equal(parsed[0].url, 'https://boss.az/vacancies/1?utm_source=feed');
+});
+
+test('Atom parser reads link attributes and JSON API field maps', () => {
+  const atom = aggregator.parseXmlFeed('<feed><entry><id>urn:job:2</id><title>Analitik</title><link rel="alternate" href="https://boss.az/vacancies/2"/><summary>Bakı</summary></entry></feed>', 'atom');
+  assert.equal(atom[0].url, 'https://boss.az/vacancies/2');
+  assert.equal(atom[0].description, 'Bakı');
+
+  const json = aggregator.parseJsonFeed(JSON.stringify({ data: { jobs: [{ posting: { id: 'j3', role: 'Mühəndis', url: 'https://boss.az/vacancies/3' } }] } }), {
+    id: 'posting.id', title: 'posting.role', employer: 'employer', location: 'city', employment_type: 'type',
+    description: 'summary', url: 'posting.url', published_at: 'date', salary_min: 'min', salary_max: 'max', currency: 'currency',
+  });
+  assert.equal(json[0].title, 'Mühəndis');
+  assert.equal(json[0].url, 'https://boss.az/vacancies/3');
+});
+
+test('robots policy honors specific crawler groups and most-specific allow rules', () => {
+  const policy = `User-agent: *
+Disallow: /feeds
+Allow: /feeds/jobs.xml
+
+User-agent: ReedupAggregator
+Disallow: /api/private`;
+  assert.equal(aggregator.isRobotsPathAllowed(policy, '/feeds/jobs.xml', 'OtherBot/1.0'), true);
+  assert.equal(aggregator.isRobotsPathAllowed(policy, '/feeds/secret.xml', 'OtherBot/1.0'), false);
+  assert.equal(aggregator.isRobotsPathAllowed(policy, '/api/private', 'ReedupAggregator/1.0'), false);
+  assert.equal(aggregator.isRobotsPathAllowed(policy, '/feeds/secret.xml', 'ReedupAggregator/1.0'), true);
+});
+
+test('job normalization does not invent an empty salary and removes tracking parameters', () => {
+  const missingSalary = aggregator.normalizeFeedItem({
+    title: 'Analitik', url: 'https://boss.az/jobs/1?utm_source=feed',
+    salary_min: '', salary_max: '',
+  });
+  assert.equal(missingSalary.salaryMin, null);
+  assert.equal(missingSalary.salaryMax, null);
+  assert.equal(missingSalary.canonicalUrl, 'https://boss.az/jobs/1');
+  const salaryFloor = aggregator.normalizeFeedItem({
+    title: 'Analitik', url: 'https://boss.az/jobs/2', salary_min: '1200', salary_max: '',
+  });
+  assert.equal(salaryFloor.salaryMin, 1200);
+  assert.equal(salaryFloor.salaryMax, null);
+});
+
+test('source configuration requires permission and the selected source host', () => {
+  assert.throws(
+    () => aggregator.saveSource('co_agg_test', null, sourceInput({ rights_confirmed: false })),
+    { status: 400 },
+  );
+  assert.throws(
+    () => aggregator.saveSource('co_agg_test', null, sourceInput({ feed_url: 'https://example.com/feed.xml' })),
+    { status: 400 },
+  );
+  assert.throws(
+    () => aggregator.saveSource('co_agg_test', null, sourceInput({
+      feed_format: 'json', api_key_env: 'JWT_SECRET',
+    })),
+    { status: 400 },
+  );
+  const source = aggregator.saveSource('co_agg_test', null, sourceInput());
+  assert.equal(source.source_key, 'boss_az');
+  assert.equal(source.enabled, false);
+  assert.equal(aggregator.listSources('co_agg_test').length, 1);
+});
+
+test('public feed returns only approved, fresh jobs for its tenant', () => {
+  const source = aggregator.listSources('co_agg_test')[0];
+  aggregator.saveSource('co_agg_test', null, sourceInput({ enabled: true }), source.id);
+  const jobId = 'job_agg_test';
+  run(`INSERT INTO aggregator_jobs (id, company_id, fingerprint, title, employer, location, status)
+       VALUES (?, 'co_agg_test', 'fp_approved', 'Data analyst', 'Example LLC', 'Baku', 'pending')`, jobId);
+  run(`INSERT INTO aggregator_job_sources (id, company_id, job_id, source_id, external_id, canonical_url)
+       VALUES ('js_agg_test', 'co_agg_test', ?, ?, 'ext-1', 'https://boss.az/vacancies/approved')`, jobId, source.id);
+  aggregator.moderateJob('co_agg_test', null, jobId, 'approved');
+  run(`INSERT INTO aggregator_jobs (id, company_id, fingerprint, title, status)
+       VALUES ('job_agg_pending', 'co_agg_test', 'fp_pending', 'Pending role', 'pending')`);
+  run(`INSERT INTO aggregator_job_sources (id, company_id, job_id, source_id, external_id, canonical_url)
+       VALUES ('js_agg_pending', 'co_agg_test', 'job_agg_pending', ?, 'ext-2', 'https://boss.az/vacancies/pending')`, source.id);
+
+  const result = aggregator.publicJobs('co_agg_test', { q: 'data analyst' });
+  assert.equal(result.total, 1);
+  assert.equal(result.items[0].id, jobId);
+  assert.equal(result.items[0].source_url, 'https://boss.az/vacancies/approved');
+  assert.equal(aggregator.publicJobs('co_agg_other').total, 0);
+  aggregator.moderateJob('co_agg_test', null, jobId, 'removed');
+  assert.equal(aggregator.publicJobs('co_agg_test').total, 0);
+});
+
+test('authorized RSS collection imports and deduplicates feed records', async () => {
+  const source = aggregator.saveSource('co_agg_other', null, sourceInput({
+    source_key: 'jobsearch_az',
+    feed_url: 'https://jobsearch.az/feeds/jobs.xml',
+    terms_url: 'https://jobsearch.az/terms',
+    enabled: true,
+  }));
+  const originalFetch = globalThis.fetch;
+  const feed = `<?xml version="1.0"?><rss><channel>
+    <item><guid>remote-1</guid><title>Data engineer</title><company>Example LLC</company><location>Baku</location><link>https://jobsearch.az/jobs/1</link></item>
+    <item><guid>remote-2</guid><title>Data engineer</title><company>Example LLC</company><location>Baku</location><link>https://jobsearch.az/jobs/2</link></item>
+  </channel></rss>`;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === '/robots.txt') return new Response('User-agent: *\nAllow: /', { status: 200 });
+    return new Response(feed, { status: 200, headers: { 'content-type': 'application/rss+xml' } });
+  };
+  try {
+    const result = await aggregator.collectSource('co_agg_other', source.id);
+    assert.deepEqual(result, { found: 2, imported: 1, updated: 1, skipped: 0 });
+    const pending = aggregator.listJobs('co_agg_other', { status: 'pending' });
+    assert.equal(pending.length, 1);
+    aggregator.moderateJob('co_agg_other', null, pending[0].id, 'approved');
+    assert.equal(aggregator.publicJobs('co_agg_other').total, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('disabled feeds cannot be collected', async () => {
+  const source = aggregator.listSources('co_agg_test')[0];
+  aggregator.disableSource('co_agg_test', source.id);
+  await assert.rejects(aggregator.collectSource('co_agg_test', source.id), { status: 409 });
+});

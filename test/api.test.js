@@ -210,6 +210,17 @@ test('inteqrasiya API (X-Api-Key) — vakansiya və müraciət', async () => {
   assert.equal(typeof a.data.score.score, 'number');
   const rank = await call('v1/vacancies/ext-1/ranking', { headers: { 'x-api-key': key } });
   assert.equal(rank.data.length, 1);
+  const source = await call('aggregator/sources', { method: 'POST', body: {
+    source_key: 'boss_az', feed_url: 'https://boss.az/rss/jobs.xml', feed_format: 'rss',
+    terms_url: 'https://boss.az/terms', rights_basis: 'official_rss',
+    rights_note: 'Test üçün rəsmi icazə qeydi.', rights_confirmed: true, enabled: false,
+  } });
+  assert.equal(source.status, 201, JSON.stringify(source.data));
+  const publicJobs = await call('v1/jobs', { headers: { 'x-api-key': key } });
+  assert.equal(publicJobs.status, 200);
+  assert.deepEqual(publicJobs.data.items, []);
+  const unauthenticatedJobs = await fetch(`${BASE}v1/jobs`);
+  assert.equal(unauthenticatedJobs.status, 401);
 });
 
 test('kredit limiti və kreditsiz əməliyyatın bloklanması', async () => {
@@ -235,6 +246,7 @@ test('viewer rolu dəyişiklik edə bilmir', async () => {
   await call('auth/login', { method: 'POST', body: { email: 'viewer@test.az', password: 'sifre12345' } });
   const r = await call('vacancies', { method: 'POST', body: { title: 'X' } });
   assert.equal(r.status, 403);
+  assert.equal((await call('aggregator')).status, 403);
   const other = await call('auth/login', { method: 'POST', body: { email: 'viewer@test.az', password: 'yanlis-sifre' } });
   assert.equal(other.status, 401);
 });

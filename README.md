@@ -81,6 +81,23 @@ curl -X POST https://reedup.az/ai/api/v1/applications/<application_id>/stage \
   -H "X-Api-Key: $REEDUP_AI_KEY" -H "content-type: application/json" -d '{"stage":"hired"}'
 ```
 
+### Vakansiya aqreqatoru
+
+Şirkət sahibi **İşə qəbul → Vakansiya mənbələri** bölməsində yalnız rəsmi RSS/Atom və ya JSON API axınlarını əlavə edə bilər. Mənbə seçimi tanınmış domenlərlə məhdudlaşdırılıb; feed URL-si HTTPS və həmin domen üzərində olmalıdır. API sirrləri bazada saxlanmır: paneldə yalnız `.env`-də təyin edilən env dəyişəninin adı yazılır. Kollektor CAPTCHA, login, anti-bot və HTML vakansiya səhifələrini keçməyə çalışmır.
+
+Mənbə aktivləşdirilərkən sahibi istifadə şərtləri linkini, icazə əsasını və qeydini təsdiqləyir. `robots.txt` icazəsi yenidən dərc hüququnu əvəz etmir. İdxal olunan elanlar əvvəlcə moderasiya növbəsinə düşür; təsdiqlənmiş, son 30 gündə yenilənmiş elanlar inteqrasiya API-sində görünür. Mənbə dayandırıldıqda onun elanları lentdən çıxır.
+
+Əsas Reedup saytının serveri mərkəzi lent üçün ayrılmış Reedup inteqrasiya şirkətinin API açarı ilə aşağıdakı endpoint-i çağırmalıdır (açarı brauzerə yerləşdirməyin). Mənbələr tenant-scoped olduğuna görə adi müştəri şirkətinin açarı başqa şirkətlərin elanlarını qaytarmır:
+
+```bash
+curl 'https://reedup.az/ai/api/v1/jobs?q=analitik&location=Bakı&page=1&limit=20' \
+  -H "X-Api-Key: $REEDUP_AI_KEY"
+```
+
+Cavab `items`, `total`, `page`, `limit` və `pages` sahələrini ehtiva edir. Hər elanda `id`, `title`, `employer`, `location`, `employment_type`, `description`, maaş sahələri, `published_at`, `updated_at`, `source_url` və `source_name` olur. `source_url` iş axtaranı ilkin elana yönləndirmək üçün istifadə olunmalıdır. Endpoint şirkətin API açarına bağlıdır və başqa şirkətin elanlarını qaytarmır.
+
+JSON API cavabı kök array, `jobs`, `items`, `data.jobs` və ya `data.items` formatında ola bilər. Sahə xəritəsi mənbə panelində verilir. Açar env dəyişəni `JOB_FEED_` və ya `AGGREGATOR_` prefiksi ilə adlandırılır (məsələn, `JOB_FEED_BOSS_API_TOKEN=...`) və `Authorization: Bearer` başlığında göndərilir. Feed ölçüsü 2 MB, bir icrada element sayı 500 ilə məhdudlaşır; sorğu HTTPS, timeout və `robots.txt` qaydaları ilə qorunur. LinkedIn rəsmi inteqrasiya/icazə olmadan dəstəklənmir. Əsas ictimai sayt repozitoriyası bu repoda olmadığı üçün onun UI/SEO səhifələri bu commit-in əhatəsinə daxil deyil.
+
 Geri bildiriş üçün `.env`-də `OUTBOUND_WEBHOOK_URL` təyin edin: `cv.scored`, `interview.report_ready`, `application.stage_changed` hadisələri `X-Reedup-Signature` (HMAC-SHA256, `OUTBOUND_WEBHOOK_SECRET`) ilə göndərilir.
 
 ## E-poçt və canlı bildirişlər

@@ -129,10 +129,11 @@ function renderAuth(mode = 'login') {
 }
 
 // ---------- Router ----------
-const ROUTES = { '': viewOverview, vacancies: viewVacancies, candidates: viewCandidates, matching: viewMatching, interviews: viewInterviews, assistant: viewAssistant, analytics: viewAnalytics, settings: viewSettings, inbox: viewInbox, ...EXT_ROUTES };
+const ROUTES = { '': viewOverview, vacancies: viewVacancies, aggregator: viewAggregator, candidates: viewCandidates, matching: viewMatching, interviews: viewInterviews, assistant: viewAssistant, analytics: viewAnalytics, settings: viewSettings, inbox: viewInbox, ...EXT_ROUTES };
 const PAGE_GUIDES = {
   '': 'Başlamaq üçün vakansiya yaradın, sonra namizədlərin CV-lərini əlavə edin.',
   vacancies: 'Vəzifənin adını və tələblərini yazın. Hazır mətni yoxlayıb vakansiya kimi saxlayın.',
+  aggregator: 'Yalnız rəsmi RSS/API və ya yazılı icazəsi olan mənbə əlavə edin. Gələn elanlar əvvəlcə moderasiyaya düşür.',
   candidates: 'Vakansiyanı seçin, CV fayllarını yükləyin və nəticələri yoxlayın.',
   matching: 'Vakansiyanı seçib uyğun namizədləri tapın. Uyğun olanları vakansiyaya əlavə edin.',
   interviews: 'Namizədi və sual dəstini seçin. Formatı müəyyən edib linki göndərin.',
@@ -203,6 +204,7 @@ async function boot() {
   $('#user-name').textContent = `${ME.user.name} · ${ME.company.name}`;
   $('#user-name-m').textContent = `${ME.user.name} · ${ME.company.name}`;
   $('#credits').textContent = `${ME.company.credits} kredit`;
+  $('#aggregator-nav').style.display = ME.user.role === 'owner' ? '' : 'none';
   startLive();
   route();
 }
@@ -266,7 +268,7 @@ async function viewOverview() {
 async function viewVacancies(openId) {
   const [vacs, templates] = await Promise.all([api('vacancies'), api('vacancies/templates')]);
   $('#view').innerHTML = `
-  ${hero('✍️', 'AI Job Description Generator', 'Vakansiya <span class="grad">generatoru</span>', 'Vəzifə adını yazın — AI öhdəlikləri, tələbləri, kompetensiyaları 3 dildə hazırlasın. Əməkhaqqı yalnız daxili məlumatdan hesablanır.')}
+  ${hero('✍️', 'AI Job Description Generator', 'Vakansiya <span class="grad">generatoru</span>', 'Vəzifə adını yazın — AI öhdəlikləri, tələbləri, kompetensiyaları 3 dildə hazırlasın. Əməkhaqqı yalnız daxili məlumatdan hesablanır.', ME.user.role === 'owner' ? '<a class="btn" href="#/aggregator">Xarici mənbələrə bax →</a>' : '')}
   <div class="grid-tool">
     <div class="card">
       <h2><span class="ic">⚙️</span>Əsas məlumatlar</h2>
@@ -307,6 +309,112 @@ async function viewVacancies(openId) {
   $('#new-vac').addEventListener('click', () => vacancyEditor({}));
   $$('[data-vac]').forEach((tr) => tr.addEventListener('click', () => vacancyDetail(tr.dataset.vac)));
   if (openId && vacs.some((v) => v.id === openId)) vacancyDetail(openId);
+}
+
+async function viewAggregator() {
+  if (ME.user.role !== 'owner') {
+    $('#view').innerHTML = '<div class="empty"><b>İcazə yoxdur</b>Vakansiya mənbələrini yalnız şirkət sahibi idarə edə bilər.</div>';
+    return;
+  }
+  const data = await api('aggregator');
+  const fieldMap = {
+    id: 'id', title: 'title', employer: 'company', location: 'location', employment_type: 'employment_type',
+    description: 'description', url: 'url', published_at: 'published_at', salary_min: 'salary_min',
+    salary_max: 'salary_max', currency: 'currency',
+  };
+  $('#view').innerHTML = `
+  ${hero('↗', 'Authorized feeds · review before publish', 'Vakansiya <span class="grad">aqreqatoru</span>', 'Rəsmi RSS/Atom və ya icazəli JSON API axınlarını əlavə edin. İdxal olunan elanlar ictimai lentə çıxmazdan əvvəl təsdiqlənir.')}
+  <div class="notice" style="margin-bottom:18px"><b>Mənbə hüquqları</b><br>robots.txt-də icazə olması kontenti yenidən dərc etmək hüququ demək deyil. Yalnız rəsmi RSS/API və ya yazılı icazə ilə qoşun. CAPTCHA, login və anti-bot məhdudiyyətləri keçilmir. API açarının dəyərini yox, yalnız serverdəki env dəyişəninin adını qeyd edin. LinkedIn mənbə kimi qoşulmur.<br><span class="small">Mənbələr bu şirkətin tenant-i üçündür. Mərkəzi Reedup lenti üçün ayrılmış inteqrasiya şirkətinin API açarı ilə <code>GET /api/v1/jobs</code> çağırın; açarı brauzerdə saxlamayın.</span></div>
+  <div class="grid-4">
+    <div class="kpi"><small>Moderasiya gözləyir</small><b>${data.counts.pending}</b><span>təsdiq olunmamış elan</span></div>
+    <div class="kpi"><small>İctimai lentdə</small><b>${data.counts.approved}</b><span>aktiv elan</span></div>
+    <div class="kpi"><small>Mənbələr</small><b>${data.sources.length}</b><span>${data.sources.filter((s) => s.enabled).length} aktiv</span></div>
+    <div class="kpi"><small>İcazə</small><b>${data.sources.filter((s) => s.rights_confirmed).length}</b><span>təsdiq qeydi olan mənbə</span></div>
+  </div>
+  <div class="grid-tool" style="margin-top:20px">
+    <section class="card">
+      <h2><span class="ic">🔌</span>Rəsmi axın qoş</h2>
+      <p class="small muted">Mənbə domeni əvvəlcədən məhdudlaşdırılıb. Feed URL-si həmin domenin HTTPS ünvanı olmalıdır. Təsdiqiniz olmadan kollektor işləmir.</p>
+      <form id="agg-source-form">
+        <label class="f">Vakansiya saytı</label>
+        <select name="source_key" required><option value="">Mənbə seçin</option>${data.catalog.map((s) => `<option value="${esc(s.key)}">${esc(s.name)} — ${esc(s.website)}</option>`).join('')}</select>
+        <label class="f">Rəsmi feed/API URL</label><input type="url" name="feed_url" required placeholder="https://boss.az/feed.xml">
+        <div class="grid-2"><div><label class="f">Format</label><select name="feed_format"><option value="rss">RSS</option><option value="atom">Atom</option><option value="json">JSON API</option></select></div>
+        <div><label class="f">Yoxlama intervalı (dəqiqə)</label><input type="number" name="poll_interval_min" min="15" max="1440" value="360" required></div></div>
+        <label class="f">İstifadə şərtləri / icazə səhifəsi</label><input type="url" name="terms_url" required placeholder="https://boss.az/terms">
+        <label class="f">İcazə əsası</label><select name="rights_basis" required><option value="official_rss">Rəsmi RSS şərtləri icazə verir</option><option value="official_api">Rəsmi API müqaviləsi</option><option value="written_permission">Yazılı tərəfdaşlıq/icazə</option></select>
+        <label class="f">İcazə qeydi (məs: müqavilə/şərtin bölməsi)</label><textarea name="rights_note" required minlength="12" maxlength="1000" placeholder="İcazəni təsdiqləyən qeyd və ya müqavilə istinadı"></textarea>
+        <details style="margin-top:10px"><summary class="small">JSON API konfiqurasiyası</summary>
+          <label class="f">API açarı üçün env dəyişəninin adı</label><input name="api_key_env" maxlength="80" placeholder="JOB_FEED_BOSS_API_TOKEN">
+          <label class="f">JSON sahə xəritəsi</label><textarea name="field_map" style="min-height:110px">${esc(JSON.stringify(fieldMap, null, 2))}</textarea>
+          <p class="small muted">API cavabı array, jobs, items və ya data.jobs/data.items olmalıdır. Sirr dəyərini bu formaya yazmayın.</p>
+        </details>
+        <label class="check"><input type="checkbox" name="enabled"> Yadda saxladıqdan sonra kollektor aktiv olsun</label>
+        <label class="check"><input type="checkbox" name="rights_confirmed" required> Bu axını götürmək və seçilmiş sahələri Reedup-da göstərmək üçün icazəm var.</label>
+        <div class="row" style="margin-top:14px"><button class="btn pri" id="agg-source-save" type="submit">Mənbəni əlavə et</button><button class="btn hidden" id="agg-source-cancel" type="button">Dəyişikliyi ləğv et</button></div>
+      </form>
+    </section>
+    <section class="card">
+      <h2><span class="ic">📡</span>Mənbə vəziyyəti</h2>
+      ${data.sources.length ? `<div class="stack">${data.sources.map((s) => `<div class="list-item" style="align-items:flex-start"><span><b>${esc(s.name)}</b> <span class="badge ${s.enabled ? 'g' : 'y'}">${s.enabled ? 'aktiv' : 'dayandırılıb'}</span><br><span class="small muted">${esc(s.feed_format.toUpperCase())} · ${s.linked_jobs} elan · son yoxlama: ${fmtDate(s.last_attempt_at)}</span>${s.last_error ? `<br><span class="small" style="color:var(--red,#c45b64)">${esc(s.last_error)}</span>` : ''}</span><span class="row"><button class="btn sm" type="button" data-edit-source="${esc(s.id)}">Düzəliş</button><button class="btn sm" type="button" data-run-source="${esc(s.id)}" ${s.enabled ? '' : 'disabled'}>İndi yoxla</button>${s.enabled ? `<button class="btn sm danger" type="button" data-disable-source="${esc(s.id)}">Dayandır</button>` : ''}</span></div>`).join('')}</div>` : '<div class="empty"><b>Hələ mənbə yoxdur</b>Yalnız icazəli RSS/API axınını əlavə edin.</div>'}
+      ${data.runs.length ? `<h3 style="margin-top:22px">Son icralar</h3><div class="table-wrap"><table><thead><tr><th>Mənbə</th><th>Nəticə</th><th>Vaxt</th></tr></thead><tbody>${data.runs.slice(0, 8).map((r) => `<tr><td>${esc(r.source_key)}</td><td><span class="badge ${r.status === 'succeeded' ? 'g' : r.status === 'failed' ? 'r' : ''}">${esc(r.status)}</span> ${r.imported_count} yeni · ${r.updated_count} yeniləndi</td><td>${fmtDate(r.started_at)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    </section>
+  </div>
+  <section class="card" style="margin-top:20px">
+    <div class="row between"><h2 style="margin:0"><span class="ic">🛡️</span>Moderasiya növbəsi</h2><span class="badge y">${data.counts.pending} gözləyir</span></div>
+    ${data.jobs.length ? `<div class="table-wrap" style="margin-top:14px"><table><thead><tr><th>Vakansiya</th><th>Yer</th><th>Mənbə</th><th>Tarix</th><th>Əməl</th></tr></thead><tbody>${data.jobs.map((j) => `<tr><td><b>${esc(j.title)}</b><br><span class="small muted">${esc(j.employer || '')}</span></td><td>${esc(j.location || '—')}</td><td>${j.source_url ? `<a href="${esc(j.source_url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(j.source_name || 'Aç')}</a>` : esc(j.source_name || '—')}</td><td>${fmtDate(j.published_at)}</td><td><span class="row"><button class="btn sm pri" type="button" data-moderate="${esc(j.id)}" data-status="approved">Təsdiqlə</button><button class="btn sm danger" type="button" data-moderate="${esc(j.id)}" data-status="rejected">Rədd et</button></span></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><b>Gözləyən elan yoxdur</b>Yeni mənbə icrası zamanı daxil olan elanlar burada görünəcək.</div>'}
+  </section>`;
+  $('#view').insertAdjacentHTML('beforeend', `
+  <section class="card" style="margin-top:20px">
+    <div class="row between"><h2 style="margin:0"><span class="ic">✓</span>İctimai lentdəki elanlar</h2><span class="badge g">${data.approvedJobs.length} təsdiqlənib</span></div>
+    ${data.approvedJobs.length ? `<div class="table-wrap" style="margin-top:14px"><table><thead><tr><th>Vakansiya</th><th>Yer</th><th>Mənbə</th><th>Tarix</th><th></th></tr></thead><tbody>${data.approvedJobs.map((j) => `<tr><td><b>${esc(j.title)}</b><br><span class="small muted">${esc(j.employer || '')}</span></td><td>${esc(j.location || '—')}</td><td>${j.source_url ? `<a href="${esc(j.source_url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(j.source_name || 'Aç')}</a>` : esc(j.source_name || '—')}</td><td>${fmtDate(j.published_at)}</td><td><button class="btn sm danger" type="button" data-moderate="${esc(j.id)}" data-status="removed">Lentdən çıxar</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><b>İctimai elan yoxdur</b>Təsdiqlənmiş vakansiyalar burada görünəcək.</div>'}
+  </section>`);
+
+  const form = $('#agg-source-form');
+  const saveButton = $('#agg-source-save');
+  const cancelButton = $('#agg-source-cancel');
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const body = Object.fromEntries(new FormData(form));
+    body.enabled = form.elements.enabled.checked;
+    body.rights_confirmed = form.elements.rights_confirmed.checked;
+    try { body.field_map = JSON.parse(body.field_map || '{}'); } catch { toast('JSON sahə xəritəsi düzgün deyil', true); return; }
+    const editingId = form.dataset.sourceId;
+    busy(event.submitter, async () => {
+      await api(editingId ? `aggregator/sources/${editingId}` : 'aggregator/sources', { method: editingId ? 'PUT' : 'POST', body });
+      toast(editingId ? 'Mənbə yeniləndi' : 'Mənbə əlavə edildi');
+      route();
+    });
+  });
+  cancelButton.addEventListener('click', () => route());
+  $$('[data-edit-source]').forEach((button) => button.addEventListener('click', () => {
+    const source = data.sources.find((item) => item.id === button.dataset.editSource);
+    if (!source) return;
+    form.dataset.sourceId = source.id;
+    for (const key of ['source_key', 'feed_url', 'feed_format', 'terms_url', 'rights_basis', 'rights_note', 'poll_interval_min', 'api_key_env']) {
+      form.elements[key].value = source[key] ?? '';
+    }
+    form.elements.field_map.value = JSON.stringify(source.field_map, null, 2);
+    form.elements.enabled.checked = source.enabled;
+    form.elements.rights_confirmed.checked = source.rights_confirmed;
+    saveButton.textContent = 'Dəyişiklikləri saxla';
+    cancelButton.classList.remove('hidden');
+    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
+  $$('[data-run-source]').forEach((button) => button.addEventListener('click', () => busy(button, async () => {
+    const result = await api(`aggregator/sources/${button.dataset.runSource}/run`, { method: 'POST' });
+    toast(`Axın yoxlanıldı: ${result.imported} yeni, ${result.updated} yeniləndi, ${result.skipped} ötürüldü`);
+    route();
+  })));
+  $$('[data-disable-source]').forEach((button) => button.addEventListener('click', () => {
+    if (!confirm('Mənbə dayandırılacaq və onun elanları ictimai lentdən çıxacaq. Davam edilsin?')) return;
+    busy(button, async () => { await api(`aggregator/sources/${button.dataset.disableSource}`, { method: 'DELETE' }); toast('Mənbə dayandırıldı'); route(); });
+  }));
+  $$('[data-moderate]').forEach((button) => button.addEventListener('click', () => busy(button, async () => {
+    await api(`aggregator/jobs/${button.dataset.moderate}/moderation`, { method: 'PUT', body: { status: button.dataset.status } });
+    toast(button.dataset.status === 'approved' ? 'Elan ictimai lentə əlavə edildi' : button.dataset.status === 'removed' ? 'Elan lentdən çıxarıldı' : 'Elan rədd edildi');
+    route();
+  })));
 }
 
 function renderJD(jd, input) {

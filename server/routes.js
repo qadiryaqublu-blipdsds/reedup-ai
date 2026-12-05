@@ -20,6 +20,7 @@ import * as assistant from './modules/assistant.js';
 import * as email from './modules/email.js';
 import * as whatsapp from './modules/whatsapp.js';
 import * as livekit from './modules/livekit.js';
+import * as aggregator from './modules/job-aggregator.js';
 import * as ext from './routes-ext.js';
 
 const upload = multer({
@@ -161,6 +162,10 @@ export function buildRouter() {
     if (!v) throw new HttpError(404, 'Vakansiya tapılmadı');
     res.json(cv.rankingForVacancy(req.companyId, v.id));
   }));
+  integ.get('/jobs', publicLimiter, (req, res) => res.json(aggregator.publicJobs(req.companyId, {
+    q: req.query.q, location: req.query.location, employmentType: req.query.type,
+    page: req.query.page, limit: req.query.limit,
+  })));
   integ.get('/interviews/:id', wrap(async (req, res) => res.json(iv.getInterview(req.companyId, req.params.id) ?? (() => { throw new HttpError(404, 'Tapılmadı'); })())));
   r.use('/v1', integ);
 
@@ -233,6 +238,34 @@ export function buildRouter() {
     balance: getBalance(req.companyId), month_usage: monthlyUsage(req.companyId),
     ledger: all('SELECT delta, balance, reason, ref, created_at FROM credit_ledger WHERE company_id = ? ORDER BY id DESC LIMIT 100', req.companyId),
   }));
+  r.get('/aggregator', requireRole('owner'), (req, res) => res.json(aggregator.dashboard(req.companyId)));
+  r.post('/aggregator/sources', requireRole('owner'), wrap(async (req, res) => {
+    const source = aggregator.saveSource(req.companyId, req.user.id, req.body || {});
+    audit(req, 'aggregator.source.create', 'aggregator_source', source.id, { source_key: source.source_key, enabled: source.enabled });
+    res.status(201).json(source);
+  }));
+  r.put('/aggregator/sources/:id', requireRole('owner'), wrap(async (req, res) => {
+    const source = aggregator.saveSource(req.companyId, req.user.id, req.body || {}, req.params.id);
+    audit(req, 'aggregator.source.update', 'aggregator_source', source.id, { source_key: source.source_key, enabled: source.enabled });
+    res.json(source);
+  }));
+  r.delete('/aggregator/sources/:id', requireRole('owner'), (req, res) => {
+    const result = aggregator.disableSource(req.companyId, req.params.id);
+    audit(req, 'aggregator.source.disable', 'aggregator_source', req.params.id);
+    res.json(result);
+  });
+  r.post('/aggregator/sources/:id/run', requireRole('owner'), publicLimiter, wrap(async (req, res) => {
+    audit(req, 'aggregator.source.run', 'aggregator_source', req.params.id, { trigger: 'manual' });
+    res.json(await aggregator.collectSource(req.companyId, req.params.id, 'manual'));
+  }));
+  r.get('/aggregator/jobs', requireRole('owner'), (req, res) => res.json(aggregator.listJobs(req.companyId, {
+    status: req.query.status, q: req.query.q, limit: req.query.limit,
+  })));
+  r.put('/aggregator/jobs/:id/moderation', requireRole('owner'), (req, res) => {
+    const result = aggregator.moderateJob(req.companyId, req.user.id, req.params.id, req.body?.status);
+    audit(req, `aggregator.job.${result.status}`, 'aggregator_job', req.params.id);
+    res.json(result);
+  });
   r.get('/ai-logs', requireRole('hr'), (req, res) => res.json({
     logs: all('SELECT service, provider, model, tier, input_tokens, output_tokens, cost_usd, credits, status, error, attempts, duration_ms, created_at FROM ai_logs WHERE company_id = ? ORDER BY id DESC LIMIT 200', req.companyId),
     summary: all("SELECT service, COUNT(*) AS calls, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens, ROUND(SUM(cost_usd),4) AS cost_usd, SUM(credits) AS credits, SUM(status='error') AS errors FROM ai_logs WHERE company_id = ? AND created_at >= datetime('now','start of month') GROUP BY service", req.companyId),

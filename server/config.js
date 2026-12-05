@@ -127,6 +127,9 @@ export const config = {
   automation: {
     intervalMin: num('AUTOMATION_INTERVAL_MIN', 15),
   },
+  aggregator: {
+    intervalMin: num('AGGREGATOR_INTERVAL_MIN', 15),
+  },
 
   smtp: {
     host: env('SMTP_HOST', ''),
