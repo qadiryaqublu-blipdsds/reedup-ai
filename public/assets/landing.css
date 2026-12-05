@@ -1,4 +1,4 @@
-/* Reedup AI — açıq tanıtım səhifəsi (/welcome). reedup.com dizayn ailəsi: Inter, brend yaşılı #00a859 */
+/* Reedup AI — açıq tanıtım səhifəsi (/welcome). reedup.com dizayn ailəsi: Manrope, brend yaşılı #00a859 */
 :root{color-scheme:light dark;
 --bg:light-dark(#ffffff,#0a110e);--bg2:light-dark(#f7f9f8,#0e1713);--card:light-dark(#ffffff,#111b17);
 --ink:light-dark(#334155,#b9c6be);--head:light-dark(#0b1b2b,#f1f6f2);--muted:light-dark(#5b6b63,#8fa197);
@@ -7,12 +7,12 @@
 --shadow:0 1px 2px rgb(11 27 43/5%),0 8px 24px -12px rgb(11 27 43/12%);--shadow-lg:0 2px 4px rgb(11 27 43/4%),0 40px 80px -40px rgb(11 27 43/38%)}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:84px;scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;font-optical-sizing:auto;overflow-x:clip;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 Manrope,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
 a{color:var(--gd)}
 h1,h2,h3{color:var(--head);margin:0;font-weight:750;letter-spacing:-.025em;line-height:1.08;text-wrap:balance}
 p{margin:0}
 .wrap{max-width:1200px;margin:0 auto;padding-inline:max(4vw,18px)}
-.band{padding-block:clamp(56px,8vw,112px)}
+.band{padding-block:clamp(64px,7.5vw,100px)}
 .alt{background:var(--bg2);border-block:1px solid var(--line2)}
 :focus-visible{outline:3px solid rgb(0 168 89/45%);outline-offset:2px;border-radius:8px}
 
@@ -41,8 +41,8 @@ nav.menu a:hover{color:var(--head);background:var(--soft)}
 .pill{display:inline-flex;align-items:center;gap:10px;padding:5px 6px 5px 14px;border:1px solid var(--line);border-radius:999px;background:var(--card);font-size:13.5px;color:var(--ink);text-decoration:none;box-shadow:var(--shadow)}
 .pill b{font-weight:650;color:var(--head)}
 .pill span{padding:3px 10px;border-radius:999px;background:var(--mint);color:var(--gd);font-weight:650;font-size:12.5px}
-.intro h1{font-size:clamp(38px,6vw,68px);letter-spacing:-.035em;line-height:1.02;margin-top:22px}
-.intro .lead{font-size:clamp(17px,1.6vw,19.5px);color:var(--muted);margin:22px auto 0;max-width:640px}
+.intro h1{max-width:780px;margin:22px auto 0;font-size:clamp(38px,5.5vw,62px);letter-spacing:-.04em;line-height:1.08}
+.intro .lead{font-size:clamp(16.5px,1.5vw,18px);line-height:1.75;color:var(--muted);margin:20px auto 0;max-width:620px}
 .intro .btns{justify-content:center;margin-top:32px}
 .checks{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 22px;margin-top:20px;font-size:14px;color:var(--muted)}
 .checks span{display:inline-flex;align-items:center;gap:6px}
@@ -102,17 +102,16 @@ nav.menu a:hover{color:var(--head);background:var(--soft)}
 .facts strong{display:block;font-size:30px;font-weight:750;letter-spacing:-.03em;color:var(--head);font-variant-numeric:tabular-nums}
 .facts span{font-size:14px;color:var(--muted)}
 
-.sh{max-width:680px}
-.sh.c{margin:0 auto;text-align:center}
-.sh .k{display:inline-block;font-size:14px;font-weight:650;color:var(--gd);margin-bottom:12px}
-.sh h2{font-size:clamp(30px,3.8vw,46px)}
-.sh p{margin-top:14px;font-size:17.5px;color:var(--muted)}
+.sh{max-width:760px;margin:0 auto;text-align:center}
+.sh .k{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--gd);margin-bottom:14px}
+.sh h2{font-size:clamp(29px,3.5vw,40px);letter-spacing:-.035em;line-height:1.18}
+.sh p{max-width:620px;margin:14px auto 0;font-size:16px;line-height:1.7;color:var(--muted)}
 
-.bento{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px;margin-top:44px}
-.b{position:relative;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:26px;overflow:hidden;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:10px;transition:transform .2s,box-shadow .2s}
+.bento{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px;margin-top:40px}
+.b{position:relative;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px;overflow:hidden;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:11px;transition:transform .2s,box-shadow .2s}
 .b:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
-.b h3{font-size:20px}
-.b p{color:var(--muted);font-size:15.5px}
+.b h3{font-size:19px;line-height:1.3}
+.b p{color:var(--muted);font-size:15px;line-height:1.65}
 .b .tagx{align-self:flex-start;font-size:12.5px;font-weight:650;color:var(--gd);background:var(--mint);border:1px solid var(--mintline);padding:2px 9px;border-radius:999px}
 .s4{grid-column:span 4}.s2{grid-column:span 2}.s3{grid-column:span 3}
 .viz{margin-top:auto;padding-top:14px}
@@ -131,14 +130,14 @@ nav.menu a:hover{color:var(--head);background:var(--soft)}
 .mini{display:flex;flex-wrap:wrap;gap:8px}
 .mini span{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:9px;background:var(--soft);border:1px solid var(--line2);font-size:13px;color:var(--head);font-weight:550}
 
-.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:44px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:40px}
 .st{position:relative;padding:26px;border-radius:20px;background:var(--card);border:1px solid var(--line)}
 .st .ic{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--mint);border:1px solid var(--mintline);color:var(--gd)}
-.st h3{font-size:19px;margin-top:18px}
-.st p{margin-top:8px;color:var(--muted);font-size:15.5px}
+.st h3{font-size:18px;line-height:1.3;margin-top:18px}
+.st p{margin-top:8px;color:var(--muted);font-size:15px;line-height:1.65}
 .st small{position:absolute;top:26px;right:26px;font:500 12.5px "JetBrains Mono",monospace;color:var(--muted)}
 
-.price{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:20px;margin-top:44px;align-items:start}
+.price{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:20px;margin-top:40px;align-items:start}
 .tbl{background:var(--card);border:1px solid var(--line);border-radius:20px;overflow:hidden;box-shadow:var(--shadow)}
 .tbl .scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:15px}
