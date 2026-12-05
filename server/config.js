@@ -39,7 +39,8 @@ export const config = {
     // İki səviyyə: "smart" mürəkkəb təhlil üçün, "fast" sadə və ucuz əməliyyatlar üçün.
     models: {
       claude: { smart: env('CLAUDE_MODEL_SMART', 'claude-opus-5-5'), fast: env('CLAUDE_MODEL_FAST', 'claude-haiku-5-5') },
-      gemini: { smart: env('GEMINI_MODEL_SMART', 'gemini-3.8-flash'), fast: env('GEMINI_MODEL_FAST', 'gemini-3.5-flash-lite') },
+      // Ölçmə (2026-12): 3.8-flash ~20 san, 3.5-flash (thinking=low) ~7 san, 3.5-flash-lite (low) ~1.5 san
+      gemini: { smart: env('GEMINI_MODEL_SMART', 'gemini-3.5-flash'), fast: env('GEMINI_MODEL_FAST', 'gemini-3.5-flash-lite') },
       openai: { smart: env('OPENAI_MODEL_SMART', 'gpt-4.1'), fast: env('OPENAI_MODEL_FAST', 'gpt-4.1-mini') },
       mock: { smart: 'mock-smart', fast: 'mock-fast' },
     },
@@ -52,8 +53,12 @@ export const config = {
     transcribeProvider: env('AI_TRANSCRIBE_PROVIDER', ''),
     openaiTranscribeModel: env('OPENAI_TRANSCRIBE_MODEL', 'gpt-4o-mini-transcribe'),
     claudeFallbacks: env('CLAUDE_FALLBACKS', 'default'), // "off" ilə söndürülür
-    maxRetries: num('AI_MAX_RETRIES', 2),
-    timeoutMs: num('AI_TIMEOUT_MS', 120000),
+    // Gemini "thinking" səviyyəsi (minimal | low | medium | high | off). Default "thinking" cavabı 3-5 dəfə ləngidir.
+    geminiThinking: { smart: env('GEMINI_THINKING_SMART', 'low'), fast: env('GEMINI_THINKING_FAST', 'low') },
+    maxRetries: num('AI_MAX_RETRIES', 1),
+    timeoutMs: num('AI_TIMEOUT_MS', 60000),
+    // "smart" model bu müddətdə cavab verməsə sürətli modelə keçilir
+    smartTimeoutMs: num('AI_SMART_TIMEOUT_MS', 25000),
     // 1M token üçün USD qiymətləri (xərc izləmə üçün). .env ilə dəyişdirilə bilər.
     pricing: {
       'claude-opus-5-5': [4, 20],
@@ -61,6 +66,7 @@ export const config = {
       'claude-sonnet-5-5': [2, 10],
       // Gemini qiymətləri təxminidir — ai.google.dev/pricing ilə yoxlayıb .env-də dəqiqləşdirin
       'gemini-3.8-flash': [0.5, 3],
+      'gemini-3.5-flash': [0.3, 2.5],
       'gemini-3.5-flash-lite': [0.1, 0.4],
       'gpt-4.1': [2, 8],
       'gpt-4.1-mini': [0.4, 1.6],

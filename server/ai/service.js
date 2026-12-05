@@ -73,16 +73,21 @@ export async function aiCall({ companyId, userId = null, service, tier = 'smart'
     run('INSERT INTO ai_logs (company_id, user_id, service, provider, status, error, ref) VALUES (?,?,?,?,?,?,?)', companyId, userId, service, config.ai.provider, 'error', e.message, ref);
     throw e;
   }
-  const model = provider.models[tier] || provider.models.smart;
+  let model = provider.models[tier] || provider.models.smart;
+  // "smart" model yüklü/ləng olduqda növbəti cəhd sürətli modelə keçir — istifadəçi gözləmə əvəzinə nəticə alır.
+  const fallbackModel = tier === 'smart' && provider.models.fast && provider.models.fast !== model ? provider.models.fast : null;
+  let curTier = tier;
   const started = Date.now();
   let attempts = 0;
   let lastErr;
   const totalUsage = { input: 0, output: 0 };
+  const maxAttempts = config.ai.maxRetries + 1 + (fallbackModel && config.ai.maxRetries === 0 ? 1 : 0);
 
-  while (attempts <= config.ai.maxRetries) {
+  while (attempts < maxAttempts) {
     attempts += 1;
     try {
-      const out = await provider.fn({ model, tier, system, prompt, schema, maxTokens });
+      const timeoutMs = curTier === 'smart' && fallbackModel ? config.ai.smartTimeoutMs : config.ai.timeoutMs;
+      const out = await provider.fn({ model, tier: curTier, system, prompt, schema, maxTokens, timeoutMs });
       totalUsage.input += out.usage.input;
       totalUsage.output += out.usage.output;
       if (schema) {
@@ -98,7 +103,12 @@ export async function aiCall({ companyId, userId = null, service, tier = 'smart'
       return { data: out.data, text: out.text, meta: { provider: provider.name, model: out.model, usage: totalUsage, credits: cost } };
     } catch (e) {
       lastErr = e;
-      if (!(e instanceof AIError) || !e.retryable || attempts > config.ai.maxRetries) break;
+      if (!(e instanceof AIError) || !e.retryable || attempts >= maxAttempts) break;
+      if (fallbackModel && curTier === 'smart' && e.code !== 'schema' && e.code !== 'invalid_json') {
+        model = fallbackModel; // yüklənmə / vaxt aşımı → dərhal sürətli model
+        curTier = 'fast';
+        continue;
+      }
       await sleep(400 * 2 ** (attempts - 1) + Math.random() * 200);
     }
   }

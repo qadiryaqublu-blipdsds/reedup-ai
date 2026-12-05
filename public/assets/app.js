@@ -55,6 +55,8 @@ function ring(value, size = '') {
 }
 const scoreBadge = (s) => (s == null ? '<span class="badge">—</span>' : `<span class="badge ${s >= 75 ? 'g' : s >= 50 ? 'y' : 'r'}">${s}/100</span>`);
 const hero = (icon, kicker, title, text, right = '') => `<section class="page-hero"><div><span class="kicker"><i></i>${esc(kicker)}</span><div class="title"><span class="hero-icon">${icon}</span><div><h1>${title}</h1><p>${esc(text)}</p></div></div></div>${right}</section>`;
+// reedup.com üslubunda yükləmə ekranı
+const LOADER = '<div class="rd-loading" role="status" aria-label="Yüklənir"><div class="word">' + [...'reedup'].map((c) => `<span>${c}</span>`).join('') + '</div><div class="track"><i></i></div></div>';
 const disclaimer = () => '<div class="disclaimer">ⓘ AI nəticəsi tövsiyədir; yekun qərarı HR verir. Qiymətləndirmə qorunan şəxsi xüsusiyyətlərə əsaslanmır.</div>';
 
 function modal(html) {
@@ -121,7 +123,7 @@ async function route() {
   document.activeElement?.blur?.();
   refreshBell();
   const fn = ROUTES[name] || viewOverview;
-  $('#view').innerHTML = '<div class="empty"><span class="spin" style="display:inline-block;border-top-color:var(--green)"></span></div>';
+  $('#view').innerHTML = LOADER;
   try { await fn(...rest); } catch (e) { $('#view').innerHTML = `<div class="empty"><b>Xəta</b>${esc(e.message)}</div>`; }
   window.scrollTo(0, 0);
 }
@@ -138,12 +140,33 @@ $('#logout').addEventListener('click', async () => { await api('auth/logout', { 
 
 const canEdit = () => ME?.user?.role !== 'viewer';
 
+// ---------- Test (demo) məlumatları ----------
+const DEMO_LABEL = { vacancy: 'vakansiya', candidate: 'namizəd', employee: 'işçi' };
+function demoCard(st) {
+  const c = st.counts || {};
+  return `<div class="card demo-card" id="demo-card"><div class="demo-row">
+    <div><h2><span class="ic">🧪</span>Test məlumatları ${st.active ? '<span class="badge y">aktiv</span>' : ''}</h2>
+    <p class="small muted" style="margin:0">${st.active
+      ? `${Object.entries(c).map(([k, n]) => `${n} ${DEMO_LABEL[k] || k}`).join(' · ')} — "DEMO" kimi işarələnib, e-poçtlar <span class="mono">example.com</span> ünvanındadır (heç kimə məktub getmir). Real məlumata keçəndə bir düymə ilə silin.`
+      : 'Real namizəd olmadan test, müsahibə, referans və onboarding-i sınamaq üçün nümunə vakansiya, 8 namizəd və 3 işçi yaradın. AI krediti sərf olunmur.'}</p></div>
+    ${canEdit() ? (st.active ? '<button class="btn danger sm" id="demo-clear">Test məlumatlarını sil</button>' : '<button class="btn pri" id="demo-seed">Test məlumatları yarat</button>') : ''}
+  </div></div>`;
+}
+function bindDemo() {
+  $('#demo-seed')?.addEventListener('click', (e) => busy(e.currentTarget, async () => { await api('demo', { method: 'POST' }); toast('Test məlumatları yaradıldı'); route(); }));
+  $('#demo-clear')?.addEventListener('click', (e) => {
+    if (!confirm('Bütün test (DEMO) vakansiya, namizəd və işçilər, onlara bağlı test/müsahibə nəticələri ilə birlikdə silinəcək. Davam edilsin?')) return;
+    busy(e.currentTarget, async () => { const r = await api('demo', { method: 'DELETE' }); toast(`${r.removed} test qeydi silindi`); route(); });
+  });
+}
+
 // ---------- İcmal ----------
 async function viewOverview() {
-  const [vacs, cands, ivs, m, actions] = await Promise.all([api('vacancies'), api('candidates'), api('interviews'), api('analytics'), api('assistant/actions')]);
+  const [vacs, cands, ivs, m, actions, demo] = await Promise.all([api('vacancies'), api('candidates'), api('interviews'), api('analytics'), api('assistant/actions'), api('demo')]);
   const pending = actions.filter((a) => a.status === 'pending');
   $('#view').innerHTML = `
   ${hero('✦', 'Reedup AI', 'İşə qəbul <span class="grad">idarə paneli</span>', 'CV-dən təklifə qədər — AI tövsiyə edir, qərarı siz verirsiniz.', `<a class="btn pri" href="#/candidates">CV yüklə →</a>`)}
+  ${demo.active || !cands.length ? demoCard(demo) : ''}
   <div class="grid-4">
     <div class="kpi"><small>AI kredit</small><b>${ME.company.credits}</b><span>bu ay istifadə: ${ME.company.month_usage}</span></div>
     <div class="kpi"><small>Açıq vakansiya</small><b>${vacs.filter((v) => v.status === 'open').length}</b><span>cəmi ${vacs.length}</span></div>
@@ -164,6 +187,7 @@ async function viewOverview() {
       ${m.risks.length ? `<div class="stack">${m.risks.slice(0, 6).map((r) => `<div class="list-item"><span class="small">${esc(r.text)}</span><span class="badge ${r.severity === 'high' ? 'r' : 'y'}">${r.severity === 'high' ? 'yüksək' : 'orta'}</span></div>`).join('')}</div>` : '<div class="empty"><b>Risk yoxdur</b>Gecikən vakansiya və ya mərhələ aşkarlanmadı.</div>'}
     </div>
   </div>`;
+  bindDemo();
 }
 
 // ---------- Vakansiyalar + JD Generator ----------
@@ -648,9 +672,10 @@ async function viewAnalytics() {
 // ---------- Parametrlər ----------
 async function viewSettings() {
   const isOwner = ME.user.role === 'owner';
-  const [credits, logs, team, auditLog] = await Promise.all([api('credits'), canEdit() ? api('ai-logs') : { logs: [], summary: [] }, api('team'), isOwner ? api('audit') : []]);
+  const [credits, logs, team, auditLog, demo] = await Promise.all([api('credits'), canEdit() ? api('ai-logs') : { logs: [], summary: [] }, api('team'), isOwner ? api('audit') : [], api('demo')]);
   $('#view').innerHTML = `
   ${hero('⚙️', 'Parametrlər', 'Kredit, <span class="grad">inteqrasiya</span> və nəzarət', `AI provayder: ${ME.provider}. Hər AI əməliyyatı loqlanır, xərci və krediti qeydə alınır.`)}
+  ${demoCard(demo)}
   <div class="grid-2">
     <div class="card"><h2><span class="ic">💳</span>AI kreditlər</h2>
       <div class="result-head"><div class="big">${credits.balance}</div><span class="muted">kredit balansı · bu ay istifadə: ${credits.month_usage}</span></div>
@@ -671,6 +696,7 @@ async function viewSettings() {
     ${logs.summary.length ? `<div class="table-wrap"><table><thead><tr><th>Xidmət</th><th>Çağırış</th><th>Giriş token</th><th>Çıxış token</th><th>Xərc (USD)</th><th>Kredit</th><th>Xəta</th></tr></thead><tbody>${logs.summary.map((s) => `<tr><td>${esc(s.service)}</td><td>${s.calls}</td><td>${s.input_tokens}</td><td>${s.output_tokens}</td><td>$${s.cost_usd}</td><td>${s.credits}</td><td>${s.errors}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Bu ay AI əməliyyatı yoxdur</div>'}
     <h3>Son çağırışlar</h3><div class="table-wrap"><table><thead><tr><th>Tarix</th><th>Xidmət</th><th>Model</th><th>Token</th><th>Müddət</th><th>Status</th></tr></thead><tbody>${logs.logs.slice(0, 25).map((l) => `<tr><td>${fmtDate(l.created_at)}</td><td>${esc(l.service)}</td><td class="mono">${esc(l.provider)}/${esc(l.model || '—')}</td><td>${l.input_tokens}/${l.output_tokens}</td><td>${l.duration_ms ?? '—'} ms</td><td>${l.status === 'ok' ? '<span class="badge g">ok</span>' : `<span class="badge r" title="${esc(l.error)}">xəta</span>`}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
   ${isOwner ? `<div class="card" style="margin-top:20px"><h2><span class="ic">🛡️</span>Audit jurnalı</h2><div class="table-wrap"><table><thead><tr><th>Tarix</th><th>İstifadəçi</th><th>Əməliyyat</th><th>Obyekt</th></tr></thead><tbody>${auditLog.slice(0, 40).map((a) => `<tr><td>${fmtDate(a.created_at)}</td><td>${esc(a.user_name || 'sistem')}</td><td class="mono">${esc(a.action)}</td><td class="mono">${esc(a.entity || '')} ${esc(a.entity_id || '')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
+  bindDemo();
   $('#st-limit-save').addEventListener('click', (e) => busy(e.currentTarget, async () => { await api('settings/limits', { method: 'PUT', body: { monthly_credit_limit: $('#st-limit').value } }); toast('Limit saxlanıldı'); ME = await api('me'); }));
   $('#st-key').addEventListener('click', (e) => {
     if (ME.company.api_key_prefix && !confirm('Köhnə açar dərhal etibarsız olacaq. Davam edilsin?')) return;

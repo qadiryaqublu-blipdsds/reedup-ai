@@ -71,24 +71,40 @@ async function claude({ model, tier, system, prompt, schema, maxTokens }) {
 
 // ---------------- Gemini (Google) ----------------
 let geminiClient;
-async function gemini({ model, system, prompt, schema, maxTokens }) {
+const noThinking = new Set(); // thinkingLevel dəstəkləməyən modellər (400 cavabından sonra yadda saxlanılır)
+async function gemini({ model, tier, system, prompt, schema, maxTokens, timeoutMs }) {
   const { GoogleGenAI } = await import('@google/genai');
-  geminiClient ??= new GoogleGenAI({ apiKey: config.ai.keys.gemini });
+  geminiClient ??= new GoogleGenAI({ apiKey: config.ai.keys.gemini, httpOptions: { timeout: config.ai.timeoutMs } });
+  const level = config.ai.geminiThinking[tier === 'smart' ? 'smart' : 'fast'];
+  const request = (withThinking) => geminiClient.models.generateContent({
+    model,
+    contents: prompt,
+    config: {
+      ...(timeoutMs ? { httpOptions: { timeout: Math.max(10000, timeoutMs) } } : {}), // Gemini minimum 10 san qəbul edir
+      systemInstruction: system,
+      maxOutputTokens: maxTokens,
+      // Default "thinking" cavabı bir neçə dəfə ləngidir — səviyyə konfiqurasiyadan
+      ...(withThinking ? { thinkingConfig: { thinkingLevel: level } } : {}),
+      // responseJsonSchema standart JSON Schema qəbul edir (köhnə responseSchema OpenAPI alt-dəsti əvəzinə).
+      ...(schema ? { responseMimeType: 'application/json', responseJsonSchema: schema } : {}),
+    },
+  });
   let res;
   try {
-    res = await geminiClient.models.generateContent({
-      model,
-      contents: prompt,
-      config: {
-        systemInstruction: system,
-        maxOutputTokens: maxTokens,
-        // responseJsonSchema standart JSON Schema qəbul edir (köhnə responseSchema OpenAPI alt-dəsti əvəzinə).
-        ...(schema ? { responseMimeType: 'application/json', responseJsonSchema: schema } : {}),
-      },
-    });
+    const useThinking = level && level !== 'off' && !noThinking.has(model);
+    try {
+      res = await request(useThinking);
+    } catch (e) {
+      if (!useThinking || !/thinking/i.test(String(e?.message))) throw e;
+      noThinking.add(model); // model bu səviyyəni dəstəkləmir — parametrsiz təkrar
+      res = await request(false);
+    }
   } catch (e) {
-    const status = Number(e?.status ?? e?.code) || undefined;
-    throw new AIError(`Gemini API xətası (${status ?? 'şəbəkə'}): ${e.message}`, {
+    // Vaxt aşımı DOMException (code 20) verir — HTTP statusu deyil, şəbəkə xətası kimi (təkrarlana bilən) sayılır
+    const raw = Number(e?.status ?? e?.code);
+    const status = raw >= 100 ? raw : undefined;
+    const timedOut = e?.name === 'AbortError' || /abort/i.test(String(e?.message));
+    throw new AIError(timedOut ? 'Gemini vaxtında cavab vermədi' : `Gemini API xətası (${status ?? 'şəbəkə'}): ${e.message}`, {
       retryable: status === undefined || isRetryableStatus(status),
       status: status === 429 ? 429 : 502,
     });

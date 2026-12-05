@@ -17,6 +17,7 @@ import * as perf from './modules/performance.js';
 import * as exit from './modules/exit.js';
 import * as career from './modules/career.js';
 import * as risk from './modules/risk.js';
+import * as demo from './modules/demo.js';
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const publicLimiter = rateLimit({ windowMs: 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false });
@@ -77,6 +78,19 @@ export function mountPublic(r) {
 
 // ---------- HR paneli (sessiya) ----------
 export function mountPrivate(r) {
+  // Test (demo) məlumatları — real namizəd olmadan modulları sınamaq üçün; sonra bir düymə ilə silinir
+  r.get('/demo', (req, res) => res.json(demo.demoStatus(req.companyId)));
+  r.post('/demo', hr, wrap(async (req, res) => {
+    const out = demo.seedDemo(req.companyId, req.user.id);
+    audit(req, 'demo.seed', 'company', req.companyId, out.counts);
+    res.json(out);
+  }));
+  r.delete('/demo', hr, wrap(async (req, res) => {
+    const out = demo.clearDemo(req.companyId);
+    audit(req, 'demo.clear', 'company', req.companyId, out);
+    res.json(out);
+  }));
+
   // Səsli/video müsahibə: media fayllar və yenidən transkripsiya
   r.get('/interviews/:id/media/:mid', wrap(async (req, res) => media.sendMedia(req, res, req.companyId, req.params.id, req.params.mid)));
   r.post('/interviews/:id/media/:mid/transcribe', hr, aiLimiter, wrap(async (req, res) => res.json(await media.retranscribe(req.companyId, req.params.id, req.params.mid))));

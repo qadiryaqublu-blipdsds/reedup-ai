@@ -250,6 +250,13 @@ const MIGRATIONS = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')), completed_at TEXT
   );
   `,
+  // 4 — Test (demo) məlumatları: real məlumata keçərkən bir düymə ilə silinməsi üçün qeydiyyat
+  `
+  CREATE TABLE demo_records (
+    company_id TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (company_id, entity, entity_id)
+  );
+  `,
 ];
 
 export const mediaDir = path.join(config.dataDir, 'media');

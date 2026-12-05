@@ -347,6 +347,30 @@ test('token səhifələri portal.html qaytarır', async () => {
   }
 });
 
+test('test (demo) məlumatları: yaratma, test göndərmə, silmə', async () => {
+  assert.equal((await call('demo')).data.active, false);
+  const before = (await call('candidates')).data.length;
+  const s = await call('demo', { method: 'POST' });
+  ok(s);
+  assert.deepEqual(s.data.counts, { candidate: 8, employee: 3, vacancy: 3 });
+  assert.equal((await call('demo', { method: 'POST' })).status, 409);
+  const cands = (await call('candidates')).data;
+  assert.equal(cands.length, before + 8);
+  const demoCand = cands.find((c) => c.source === 'demo');
+  assert.ok(demoCand.email.endsWith('@example.com'));
+  // Demo namizədə psixometrik test göndərmək mümkündür
+  const tst = (await call('assessments/tests')).data.find((t) => t.status === 'approved');
+  const inv = await call('assessments/invites', { method: 'POST', body: { test_id: tst.id, candidate_id: demoCand.id } });
+  ok(inv, 201);
+  // Silmə yalnız demo qeydlərinə toxunur
+  const d = await call('demo', { method: 'DELETE' });
+  ok(d);
+  assert.equal(d.data.removed, 14);
+  assert.equal((await call('candidates')).data.length, before);
+  ok(await call(`candidates/${candidateId}`));
+  assert.equal((await call('demo')).data.active, false);
+});
+
 test('viewer P2/P3 yazma əməliyyatlarını edə bilmir', async () => {
   ok(await call('team', { method: 'POST', body: { name: 'Baxan', email: 'viewer@p2.az', password: 'sifre12345', role: 'viewer' } }), 201);
   ok(await call('auth/logout', { method: 'POST' }));
