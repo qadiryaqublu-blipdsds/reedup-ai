@@ -1,4 +1,4 @@
-/* Reedup AI — reedup.com dizayn sisteminə uyğun: Manrope, brend yaşılı #00a859, ağ header, pill naviqasiya, bərk yaşıl düymələr */
+/* Reedup AI — reedup.com dizayn sisteminə uyğun: Inter və Onest, brend yaşılı #00a859 */
 :root {
   --forest: #0b1b2b; --deep: #00914c; --strong: #007a40; --green: #00a859; --light: #1fbf72;
   --ink: #0f172a; --muted: #62776a; --mint: #ecfdf5; --line: #dce9df; --panel: #f3f8f5; --slate: #e2e8f0;
@@ -6,14 +6,14 @@
   --r-lg: 20px; --r-md: 16px; --r-sm: 12px;
   --shadow: 0 1px 2px rgb(15 23 42 / 3%), 0 10px 30px -22px rgb(15 23 42 / 16%);
   --shadow-hover: 0 16px 38px -24px rgb(6 38 26 / 32%);
-  font-family: Manrope, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--forest); background: var(--bg);
   -webkit-font-smoothing: antialiased;
 }
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; color: var(--ink); font-size: 15px; line-height: 1.62;
   background: radial-gradient(at 0 0, rgb(0 168 89 / 2.8%), transparent 48%), radial-gradient(at 100% 0, rgb(59 130 246 / 1.8%), transparent 46%), var(--bg); background-attachment: fixed; }
-h1, h2, h3, h4 { font-family: Manrope, sans-serif; font-weight: 750; letter-spacing: -.025em; line-height: 1.25; color: var(--forest); margin: 0; text-wrap: balance; }
+h1, h2, h3, h4 { font-family: Onest, Inter, sans-serif; font-weight: 700; letter-spacing: -.025em; line-height: 1.25; color: var(--forest); margin: 0; text-wrap: balance; }
 p { line-height: 1.65; }
 a { color: var(--strong); }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -29,7 +29,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 /* ---------- Top bar (Reedup header) ---------- */
 .topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 16px; min-height: 68px; padding: 10px 28px; background: rgb(255 255 255 / 92%); backdrop-filter: blur(16px) saturate(140%); border-bottom: 1px solid rgb(220 233 223 / 82%); }
-.brand { display: flex; align-items: center; gap: 9px; text-decoration: none; color: var(--forest); font-weight: 800; font-size: 24px; font-family: Manrope, sans-serif; letter-spacing: -.065em; }
+.brand { display: flex; align-items: center; gap: 9px; text-decoration: none; color: var(--forest); font-weight: 800; font-size: 24px; font-family: Onest, Inter, sans-serif; letter-spacing: -.065em; }
 .brand-mark { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--green); color: #fff; font-size: 19px; letter-spacing: 0; }
 .brand small { font-size: 11px; font-weight: 800; letter-spacing: .08em; color: var(--strong); background: var(--mint); border: 1px solid #a7f3d0; padding: 2px 8px; border-radius: 999px; margin-left: 2px; }
 .nav { display: flex; gap: 3px; padding: 4px; border: 1px solid rgb(220 233 223 / 84%); border-radius: 999px; background: rgb(243 248 245 / 82%); overflow-x: auto; scrollbar-width: none; flex: 1; max-width: max-content; margin: 0 auto; }
@@ -79,7 +79,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 /* KPI */
 .kpi { padding: 18px 20px; border: 1px solid var(--slate); border-radius: var(--r-md); background: #fff; box-shadow: 0 1px 2px rgb(15 23 42 / 4%); }
 .kpi small { display: block; color: var(--muted); font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
-.kpi b { display: block; margin-top: 4px; font-size: 28px; font-weight: 800; letter-spacing: -.02em; color: var(--forest); font-family: Manrope, sans-serif; }
+.kpi b { display: block; margin-top: 4px; font-size: 28px; font-weight: 800; letter-spacing: -.02em; color: var(--forest); font-family: Inter, sans-serif; }
 .kpi span { font-size: 12.5px; color: var(--muted); }
 
 /* ---------- Forms ---------- */
@@ -124,7 +124,7 @@ textarea { min-height: 110px; resize: vertical; }
 .ring > span { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 900; font-size: 20px; color: var(--forest); }
 .ring.sm { width: 54px; height: 54px; } .ring.sm > span { font-size: 13px; } .ring.sm circle { stroke-width: 6; }
 .result-head { display: flex; align-items: center; gap: 18px; }
-.result-head .big { font-size: 30px; font-weight: 800; font-family: Manrope, sans-serif; color: var(--forest); }
+.result-head .big { font-size: 30px; font-weight: 800; font-family: Inter, sans-serif; color: var(--forest); }
 
 /* Bars (maaşınız hara gedir) */
 .bars { display: flex; flex-direction: column; gap: 10px; }
@@ -223,7 +223,7 @@ ul.clean { margin: 0; padding-left: 18px; } ul.clean li { margin: 4px 0; }
 
 /* ---------- reedup.com yükləmə animasiyası: hərflər ardıcıl işıqlanır + skaner xətti ---------- */
 .rd-loading { display: grid; place-items: center; gap: 16px; padding: 12vh 0; }
-.rd-loading .word { display: flex; font-family: Manrope, sans-serif; font-weight: 700; font-size: clamp(40px, 7vw, 60px); letter-spacing: -.065em; line-height: 1; }
+.rd-loading .word { display: flex; font-family: Onest, Inter, sans-serif; font-weight: 700; font-size: clamp(40px, 7vw, 60px); letter-spacing: -.065em; line-height: 1; }
 .rd-loading .word span { color: rgb(207 229 218); animation: rd-letter 2.4s ease-in-out infinite; }
 .rd-loading .word span:nth-child(2) { animation-delay: .18s; } .rd-loading .word span:nth-child(3) { animation-delay: .36s; }
 .rd-loading .word span:nth-child(4) { animation-delay: .54s; } .rd-loading .word span:nth-child(5) { animation-delay: .72s; }
