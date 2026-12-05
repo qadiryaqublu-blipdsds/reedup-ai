@@ -99,6 +99,7 @@ function renderAuth(mode = 'login') {
       <span class="kicker"><i></i>Reedup AI</span>
       <h1>İşə qəbul üçün süni intellekt köməkçiniz</h1>
       <p class="lead">CV analizi, AI müsahibə, psixometrik testlər, onboarding və performans — bir paneldə, Reedup ATS ilə inteqrasiyada. AI tövsiyə edir, qərarı siz verirsiniz.</p>
+      <p class="auth-guide">${mode === 'login' ? 'Hesabınız varsa daxil olun. Yeni şirkət üçün qeydiyyat bölməsini seçin.' : 'Şirkətin adını və əlaqə məlumatlarınızı yazaraq hesab yaradın.'}</p>
       <div class="feat">
         ${['CV analizi və sıralama', 'Namizəd uyğunlaşdırma', 'Yazılı, səsli, video müsahibə', 'Psixometrik testlər', 'HR Assistant', 'Onboarding və performans'].map((t) => `<div><span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>${t}</div>`).join('')}
       </div>
@@ -127,6 +128,44 @@ function renderAuth(mode = 'login') {
 
 // ---------- Router ----------
 const ROUTES = { '': viewOverview, vacancies: viewVacancies, candidates: viewCandidates, matching: viewMatching, interviews: viewInterviews, assistant: viewAssistant, analytics: viewAnalytics, settings: viewSettings, inbox: viewInbox, ...EXT_ROUTES };
+const PAGE_GUIDES = {
+  '': 'Başlamaq üçün vakansiya yaradın, sonra namizədlərin CV-lərini əlavə edin.',
+  vacancies: 'Vəzifənin adını və tələblərini yazın. Hazır mətni yoxlayıb vakansiya kimi saxlayın.',
+  candidates: 'Vakansiyanı seçin, CV fayllarını yükləyin və nəticələri yoxlayın.',
+  matching: 'Vakansiyanı seçib uyğun namizədləri tapın. Uyğun olanları vakansiyaya əlavə edin.',
+  interviews: 'Namizədi və sual dəstini seçin. Formatı müəyyən edib linki göndərin.',
+  assistant: 'Sualınızı yazın və cavabı yoxlayın. Dəyişiklik tələb edən əməliyyatı yalnız təsdiqdən sonra edin.',
+  analytics: 'Tarix aralığını seçin və hesabatı nəzərdən keçirin.',
+  settings: 'Lazım olan parametri dəyişin, sonra yadda saxlayın.',
+  inbox: 'Məktubu seçib oxuyun. Cavab göndərməzdən əvvəl mətni və alıcını yoxlayın.',
+  assessments: 'Təsdiqlənmiş testi və namizədi seçin, sonra test linkini yaradıb göndərin.',
+  competency: 'Namizədi seçib xəritəni yaradın. Hər nəticənin əsasını təşkil edən sübutları yoxlayın.',
+  salary: 'Vakansiya və namizədi seçin. Tövsiyəni daxili əməkhaqqı məlumatları ilə müqayisə edin.',
+  references: 'Namizədin razılığını yoxlayın. Referans məlumatlarını daxil edib dəvəti göndərin.',
+  automation: 'Qaydanı seçin və aktiv etməzdən əvvəl şərtlərini yoxlayın.',
+  employees: 'İşçi profilini açın və məlumatları tamamlayın. Onboarding tapşırıqlarını mərhələlərlə qeyd edin.',
+  training: 'Material və ya işçi seçin. Təlimi paylaşmazdan əvvəl məzmunu yoxlayın.',
+  performance: 'İşçini və dövrü seçin. Nəticələri yoxlayıb inkişaf addımlarını qeyd edin.',
+  exit: 'İşçini seçib müsahibə linki yaradın. Cavabları yalnız icazəli HR üzvləri ilə paylaşın.',
+  career: 'İşçini və məqsədini seçin. İnkişaf təkliflərini rəhbərlə birlikdə nəzərdən keçirin.',
+  risk: 'Dövrü seçib siqnalları yoxlayın. Hər hansı qərardan əvvəl sübutları nəzərdən keçirin.',
+};
+function addPageGuide(view, routeName) {
+  const pageHero = $('.page-hero', view);
+  if (!pageHero) return;
+  const guide = document.createElement('aside');
+  guide.className = 'page-guide';
+  guide.setAttribute('aria-label', 'Bu səhifədə nə etməli');
+  guide.innerHTML = `<span class="page-guide-icon" aria-hidden="true">i</span><div><b>Növbəti addım</b><p>${esc(PAGE_GUIDES[routeName] || 'Məlumatları yoxlayın və əsas düymə ilə növbəti addıma keçin.')}</p></div><button class="btn sm" type="button">İlk addıma keç</button>`;
+  pageHero.after(guide);
+  $('.btn', guide).addEventListener('click', () => {
+    const target = [...view.querySelectorAll('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), .btn.pri:not([disabled]), a.btn[href]')]
+      .find((element) => element.getClientRects().length);
+    if (!target) return;
+    target.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+    target.focus({ preventScroll: true });
+  });
+}
 let routeSeq = 0;
 async function route() {
   if (!ME) return;
@@ -143,6 +182,7 @@ async function route() {
   window.scrollTo(0, 0);
   try { await fn(...rest); } catch (e) { if (seq === routeSeq) view.innerHTML = `<div class="empty"><b>Xəta</b>${esc(e.message)}</div>`; }
   if (seq !== routeSeq) return; // istifadəçi artıq başqa səhifəyə keçib
+  addPageGuide(view, name);
   void view.offsetWidth;
   view.classList.add('enter');
   countUp(view);

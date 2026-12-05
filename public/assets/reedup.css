@@ -448,5 +448,19 @@ tr.click td { transition: background .15s; }
 .btn.wa:hover { background: #1ebe5b; border-color: #1ebe5b; color: #fff; }
 @media (max-width: 520px) { .contact-bar .btn { flex: 1 1 auto; } }
 
+/* Short, consistent guidance on every HR workspace page. */
+.auth-guide { margin: 18px 0 0; padding: 11px 13px; border-left: 3px solid var(--green); border-radius: 0 10px 10px 0; background: #fff; color: var(--muted); font-size: 13.5px; }
+.page-guide { display: flex; align-items: center; gap: 12px; margin: -4px 0 18px; padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--green); border-radius: 12px; background: #fff; box-shadow: var(--shadow); }
+.page-guide-icon { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 9px; background: var(--mint); color: var(--strong); font-weight: 800; }
+.page-guide div { flex: 1; }
+.page-guide b { display: block; color: var(--forest); font-size: 13px; }
+.page-guide p { margin: 2px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.page-guide .btn { flex: none; }
+@media (max-width: 600px) {
+  .page-guide { align-items: flex-start; flex-wrap: wrap; }
+  .page-guide div { flex: 1 1 calc(100% - 44px); }
+  .page-guide .btn { width: 100%; }
+}
+
 /* Reedup.com rəsmi loqo ikonu */
 img.brand-mark { background: none; border-radius: 0; object-fit: contain; }

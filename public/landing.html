@@ -17,7 +17,8 @@
 <body>
 <header id="hdr"><div class="wrap bar">
   <a class="logo" href="#top" aria-label="Reedup AI ana səhifə"><img src="assets/brand/icon-192.png" alt="" width="32" height="32">reedup<small>AI</small></a>
-  <nav class="menu" aria-label="Əsas menyu"><a href="#modullar">Modullar</a><a href="#nece">Necə işləyir</a><a href="#qiymet">Qiymətlər</a><a href="#etibar">Təhlükəsizlik</a><a href="#faq">Suallar</a></nav>
+  <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menyunu aç" aria-controls="main-menu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <nav class="menu" id="main-menu" aria-label="Əsas menyu"><a href="#modullar">Modullar</a><a href="#nece">Necə işləyir</a><a href="#qiymet">Qiymətlər</a><a href="#etibar">Təhlükəsizlik</a><a href="#faq">Suallar</a></nav>
   <div class="btns"><a class="link" href="./">Daxil ol</a><a class="btn pri" href="./#register">Pulsuz başla</a></div>
 </div></header>
 
@@ -40,15 +41,16 @@
       <div class="app">
         <div class="side" id="side"></div>
         <div class="main">
-          <div class="mh"><div><small>Vakansiya · Bakı · tam ştat</small><h3>Satış meneceri</h3></div><div class="tabs"><span class="on">Uyğunluq</span><span>Mərhələ</span><span>Testlər</span></div></div>
+          <div class="mh"><div><small>Vakansiya · Bakı · tam ştat</small><h3>Satış meneceri</h3></div><div class="tabs" role="tablist" aria-label="Namizəd siyahısının görünüşü"><button type="button" class="on" role="tab" aria-selected="true" data-mode="fit">Uyğunluq</button><button type="button" role="tab" aria-selected="false" data-mode="stage">Mərhələ</button><button type="button" role="tab" aria-selected="false" data-mode="tests">Testlər</button></div></div>
           <div class="list" id="rows"></div>
         </div>
         <div class="aside">
-          <h4>AI hesabatı — Aysel M.</h4>
-          <div class="ring"><svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="27" fill="none" stroke="currentColor" stroke-opacity=".1" stroke-width="7"/><circle cx="32" cy="32" r="27" fill="none" stroke="#00a859" stroke-width="7" stroke-linecap="round" stroke-dasharray="169.6" stroke-dashoffset="23.7" transform="rotate(-90 32 32)"/><text x="32" y="37" text-anchor="middle" font-size="16" font-weight="750" fill="currentColor">86</text></svg><div><b>Güclü uyğunluq</b><span>Müsahibəyə dəvət tövsiyə olunur</span></div></div>
+          <h4 id="report-title">AI hesabatı — Aysel M.</h4>
+          <div class="ring"><svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="27" fill="none" stroke="currentColor" stroke-opacity=".1" stroke-width="7"/><circle id="report-ring" cx="32" cy="32" r="27" fill="none" stroke="#00a859" stroke-width="7" stroke-linecap="round" stroke-dasharray="169.6" stroke-dashoffset="23.7" transform="rotate(-90 32 32)"/><text id="report-score" x="32" y="37" text-anchor="middle" font-size="16" font-weight="750" fill="currentColor">86</text></svg><div><b id="report-fit">Güclü uyğunluq</b><span id="report-recommendation">Müsahibəyə dəvət tövsiyə olunur</span></div></div>
           <div class="kv" id="kv"></div>
-          <div class="quote"><small>Sübut CV-dən</small>“Rüblük satış planını ardıcıl 3 rüb 110%-dən çox icra edib.”</div>
-          <div class="act"><span class="p">Müsahibə göndər</span><span>Test göndər</span></div>
+          <div class="quote"><small>Sübut CV-dən</small><span id="report-evidence">“Rüblük satış planını ardıcıl 3 rüb 110%-dən çox icra edib.”</span></div>
+          <div class="act"><button class="p" type="button" data-demo-action="Müsahibə">Müsahibə göndər</button><button type="button" data-demo-action="Test">Test göndər</button></div>
+          <p class="demo-feedback" id="demo-feedback" role="status" aria-live="polite" hidden></p>
         </div>
       </div>
     </div>
@@ -62,12 +64,12 @@
 <section class="band" id="modullar"><div class="wrap">
   <div class="sh"><span class="k">Modullar</span><h2>Müraciətdən çıxışa qədər bütün HR dövrü bir yerdə</h2><p>Hər modul ayrıca işləyir, birlikdə isə namizəd və işçi haqqında tam mənzərə verir.</p></div>
   <div class="bento">
-    <article class="b s4"><span class="tagx">İşə qəbul</span><h3>CV analizi və namizəd uyğunlaşdırma</h3><p>PDF, DOC və DOCX faylları strukturlaşdırılır, dublikatlar tapılır, hər namizəd vakansiyaya 100 ballıq şkala ilə, sübutla qiymətləndirilir.</p><div class="viz bars" id="bars"></div></article>
-    <article class="b s2"><span class="tagx">Müsahibə</span><h3>Yazılı, səsli, video</h3><p>Cavablar mətnə çevrilir, əlavə suallar verilir, hesabat ATS-ə yazılır.</p><div class="viz wave" id="wave" aria-hidden="true"></div></article>
-    <article class="b s2"><span class="tagx">Testlər</span><h3>Psixometrik və bilik testləri</h3><p>Hazır kitabxana və AI ilə hazırlanan, HR-ın təsdiqlədiyi testlər, vaxt limiti ilə.</p><div class="viz mini"><span>Məntiq</span><span>Rəqəmsal</span><span>Situasiya</span><span>İş üslubu</span></div></article>
-    <article class="b s4"><span class="tagx">HR Assistant</span><h3>Öz ATS məlumatlarınızla danışan köməkçi</h3><p>Sual verin, təhlil alın. Status dəyişmək və məktub göndərmək kimi əməliyyatlar yalnız sizin təsdiqinizlə icra olunur.</p><div class="viz chat"><div class="me">Son 7 gündə müraciət edənlərdən ən güclü 3 namizəd kimdir?</div><div>Satış meneceri üzrə: Aysel M. (86), Tural A. (78), Rauf H. (71). İkisi qısa siyahıya əlavə olunsun?</div></div></article>
-    <article class="b s3"><span class="tagx">İşçilər</span><h3>Onboarding, təlim və performans</h3><p>Yeni işçi üçün mərhələli plan, inkişaf boşluqlarına görə təlim, KPI əsaslı performans təhlili.</p><div class="viz time"><div><i class="d">✓</i>İlk həftə: sənədlər və tanışlıq</div><div><i class="d">✓</i>30 gün: əsas tapşırıqlar</div><div><i></i>90 gün: qiymətləndirmə</div></div></article>
-    <article class="b s3"><span class="tagx">Avtomatlaşdırma</span><h3>Agent, risk monitoru, exit interview</h3><p>Gecikən mərhələlər üçün bildiriş, işdən çıxma riskləri və anonim exit interview trendləri.</p><div class="viz mini"><span>Gecikən vakansiya</span><span>Cavabsız namizəd</span><span>Exit trendi</span><span>Referans yoxlaması</span></div></article>
+    <article class="b s4" id="module-cv"><span class="tagx">İşə qəbul</span><h3>CV analizi və namizəd uyğunlaşdırma</h3><p>PDF, DOC və DOCX faylları strukturlaşdırılır, dublikatlar tapılır, hər namizəd vakansiyaya 100 ballıq şkala ilə, sübutla qiymətləndirilir.</p><div class="viz bars" id="bars"></div><button class="module-toggle" type="button" aria-expanded="false">Ətraflı bax <span aria-hidden="true">+</span></button><p class="module-more" hidden>CV-ləri bir-biri ilə müqayisə edin, uyğunluq balının arxasındakı bacarıq və təcrübə sübutlarını yoxlayın.</p></article>
+    <article class="b s2" id="module-interview"><span class="tagx">Müsahibə</span><h3>Yazılı, səsli, video</h3><p>Cavablar mətnə çevrilir, əlavə suallar verilir, hesabat ATS-ə yazılır.</p><div class="viz wave" id="wave" aria-hidden="true"></div><button class="module-toggle" type="button" aria-expanded="false">Ətraflı bax <span aria-hidden="true">+</span></button><p class="module-more" hidden>Namizəd linkdən müsahibəni tamamlayır; HR cavabları, transkripti və xülasəni bir hesabatda nəzərdən keçirir.</p></article>
+    <article class="b s2" id="module-assessment"><span class="tagx">Testlər</span><h3>Psixometrik və bilik testləri</h3><p>Hazır kitabxana və AI ilə hazırlanan, HR-ın təsdiqlədiyi testlər, vaxt limiti ilə.</p><div class="viz mini"><span>Məntiq</span><span>Rəqəmsal</span><span>Situasiya</span><span>İş üslubu</span></div><button class="module-toggle" type="button" aria-expanded="false">Ətraflı bax <span aria-hidden="true">+</span></button><p class="module-more" hidden>Testləri vakansiyaya uyğunlaşdırın, göndərməzdən əvvəl sualları və vaxt limitini HR kimi təsdiqləyin.</p></article>
+    <article class="b s4"><span class="tagx">HR Assistant</span><h3>Öz ATS məlumatlarınızla danışan köməkçi</h3><p>Sual verin, təhlil alın. Status dəyişmək və məktub göndərmək kimi əməliyyatlar yalnız sizin təsdiqinizlə icra olunur.</p><div class="viz chat"><div class="me">Son 7 gündə müraciət edənlərdən ən güclü 3 namizəd kimdir?</div><div>Satış meneceri üzrə: Aysel M. (86), Tural A. (78), Rauf H. (71). İkisi qısa siyahıya əlavə olunsun?</div></div><button class="module-toggle" type="button" aria-expanded="false">Ətraflı bax <span aria-hidden="true">+</span></button><p class="module-more" hidden>Köməkçi nəticəni əsaslandırır; məlumat dəyişən və ya məktub göndərən hər addım əvvəlcə təsdiqinizə təqdim edilir.</p></article>
+    <article class="b s3" id="module-onboarding"><span class="tagx">İşçilər</span><h3>Onboarding, təlim və performans</h3><p>Yeni işçi üçün mərhələli plan, inkişaf boşluqlarına görə təlim, KPI əsaslı performans təhlili.</p><div class="viz time"><div><i class="d">✓</i>İlk həftə: sənədlər və tanışlıq</div><div><i class="d">✓</i>30 gün: əsas tapşırıqlar</div><div><i></i>90 gün: qiymətləndirmə</div></div><button class="module-toggle" type="button" aria-expanded="false">Ətraflı bax <span aria-hidden="true">+</span></button><p class="module-more" hidden>İşə qəbuldan sonrakı mərhələləri, təlimləri və KPI-ları vahid işçi profilində izləyin.</p></article>
+    <article class="b s3"><span class="tagx">Avtomatlaşdırma</span><h3>Agent, risk monitoru, exit interview</h3><p>Gecikən mərhələlər üçün bildiriş, işdən çıxma riskləri və anonim exit interview trendləri.</p><div class="viz mini"><span>Gecikən vakansiya</span><span>Cavabsız namizəd</span><span>Exit trendi</span><span>Referans yoxlaması</span></div><button class="module-toggle" type="button" aria-expanded="false">Ətraflı bax <span aria-hidden="true">+</span></button><p class="module-more" hidden>Xatırlatmaları öz qaydalarınızla qurun, risk siqnallarını və anonim çıxış trendlərini izləyin.</p></article>
   </div>
 </div></section>
 
