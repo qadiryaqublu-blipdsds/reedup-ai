@@ -262,3 +262,15 @@ nav.menu a[aria-current="location"]{color:var(--gd);background:var(--mint)}
   .float,.hero::after,.win,.sh .k::before,.wave i,nav.menu.is-open{animation:none}
   .meter i,.b,.btn svg,.side-link,.tabs button,.li,.act button,.module-toggle,.step-toggle,.tg details,.st{transition:none}
 }
+
+/* Keep the public sections in the same restrained AI visual language as the app. */
+:root{--aqua:#28bfc7}
+body{background-image:radial-gradient(48rem 30rem at 100% 0%,rgb(40 191 199/5%),transparent 72%),radial-gradient(44rem 32rem at 0% 12%,rgb(0 168 89/4%),transparent 72%)}
+:focus-visible{outline-color:rgb(40 191 199/55%);box-shadow:0 0 0 4px rgb(40 191 199/9%)}
+.hero>.wrap{background-image:radial-gradient(55% 75% at 100% 0%,rgb(40 191 199/8%),transparent 74%),radial-gradient(55% 75% at 0% 100%,rgb(0 168 89/5%),transparent 74%)}
+.btn.pri{background:linear-gradient(135deg,var(--g),#0aa982);border-color:transparent;box-shadow:inset 0 -2px 0 rgb(0 0 0/12%),0 8px 20px -10px rgb(0 145 76/60%)}
+.btn.pri:hover{background:linear-gradient(135deg,#07965a,#078c91);border-color:transparent}
+.b:hover{border-color:rgb(40 191 199/30%);box-shadow:0 20px 46px -30px rgb(0 145 76/38%),0 0 0 1px rgb(40 191 199/10%)}
+.st:hover,.tbl:hover,.calc:hover,.faq>details:hover{border-color:rgb(40 191 199/32%);box-shadow:0 14px 36px -30px rgb(0 145 76/38%)}
+.trust::before{background:radial-gradient(closest-side,rgb(40 191 199/20%),transparent),radial-gradient(closest-side,rgb(0 168 89/25%),transparent)}
+.cta{background:linear-gradient(120deg,#008d50,#00a978 62%,#078c91)}

@@ -3,6 +3,7 @@
   --forest: #0b1b2b; --deep: #00914c; --strong: #007a40; --green: #00a859; --light: #1fbf72;
   --ink: #0f172a; --muted: #62776a; --mint: #ecfdf5; --line: #dce9df; --panel: #f3f8f5; --slate: #e2e8f0;
   --bg: #f8fafc; --card: #fff; --danger: #c0362c; --warn: #b7791f; --info: #2563eb;
+  --aqua: #28bfc7;
   --r-lg: 20px; --r-md: 16px; --r-sm: 12px;
   --shadow: 0 1px 2px rgb(15 23 42 / 3%), 0 10px 30px -22px rgb(15 23 42 / 16%);
   --shadow-hover: 0 16px 38px -24px rgb(6 38 26 / 32%);
@@ -469,3 +470,52 @@ tr.click td { transition: background .15s; }
 
 /* Reedup.com rəsmi loqo ikonu */
 img.brand-mark { background: none; border-radius: 0; object-fit: contain; }
+
+/* Subtle AI visual layer shared by every workspace section. */
+body {
+  background:
+    radial-gradient(42rem 30rem at 100% 0%, rgb(40 191 199 / 5%), transparent 72%),
+    radial-gradient(48rem 32rem at 0% 0%, rgb(0 168 89 / 4%), transparent 72%),
+    var(--bg);
+  background-attachment: fixed;
+}
+.topbar { box-shadow: 0 12px 30px -28px rgb(11 27 43 / 38%); }
+.brand-mark {
+  background: linear-gradient(135deg, var(--green), var(--aqua));
+  box-shadow: 0 6px 16px -10px rgb(0 145 76 / 75%);
+}
+.nav a.active {
+  background: linear-gradient(135deg, #fff, #f1fcf8);
+  box-shadow: 0 1px 3px rgb(15 23 42 / 7%), inset 0 0 0 1px rgb(40 191 199 / 24%);
+}
+.page-hero {
+  border-color: rgb(40 191 199 / 17%);
+  background:
+    radial-gradient(55% 100% at 100% 0%, rgb(40 191 199 / 8%), transparent 72%),
+    radial-gradient(60% 90% at 8% 0%, rgb(0 168 89 / 8%), transparent 70%),
+    linear-gradient(135deg, #fff, #fbfefd);
+}
+.page-hero::before { opacity: .7; background-size: 32px 32px; }
+.hero-icon {
+  background: linear-gradient(145deg, #e8fbf2, #edfbff);
+  border-color: rgb(40 191 199 / 24%);
+  box-shadow: 0 8px 24px -20px rgb(0 145 76 / 70%);
+}
+.card { background: linear-gradient(145deg, #fff, #fcfefd); }
+.kpi {
+  border-color: #d8ece4;
+  background: radial-gradient(150px 100px at 100% 0%, rgb(40 191 199 / 7%), transparent 80%), #fff;
+}
+.btn.pri {
+  background: linear-gradient(135deg, var(--green), #0aa982);
+  border-color: transparent;
+  box-shadow: 0 8px 18px -12px rgb(0 145 76 / 70%);
+}
+.btn.pri:hover {
+  background: linear-gradient(135deg, #07965a, #078c91);
+  border-color: transparent;
+  box-shadow: 0 10px 24px -12px rgb(0 145 76 / 75%);
+}
+.badge.b { background: #effaff; color: #127993; border-color: #bcecf0; }
+.table-wrap { box-shadow: 0 8px 24px -24px rgb(11 27 43 / 35%); }
+.empty { background: linear-gradient(145deg, #fff, #f8fcfb); }
