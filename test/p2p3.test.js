@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
+import jwt from 'jsonwebtoken';
 
 const PORT = 19000 + Math.floor(Math.random() * 1000);
 const ROOT = `http://127.0.0.1:${PORT}/ai/`;
@@ -46,11 +47,21 @@ async function postWhatsappMessage(messageId, text) {
     body,
   });
 }
+async function postLiveKitEvent(event, authorization) {
+  const body = JSON.stringify(event);
+  const headers = { 'content-type': 'application/webhook+json' };
+  if (authorization !== null) {
+    headers.authorization = authorization || jwt.sign({
+      sha256: crypto.createHash('sha256').update(body).digest('base64'),
+    }, 'lk-test-secret', { issuer: 'lk-test-key', expiresIn: '5m' });
+  }
+  return fetch(`${BASE}webhooks/livekit`, { method: 'POST', headers, body });
+}
 
 before(async () => {
   const preload = pathToFileURL(path.resolve('test/mock-whatsapp-fetch.js')).href;
   proc = spawn(process.execPath, ['server/index.js'], {
-    env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${preload}`].filter(Boolean).join(' '), NODE_ENV: 'test', PORT: String(PORT), BASE_PATH: '/ai', DATA_DIR: dataDir, WHATSAPP_MOCK_LOG: path.join(dataDir, 'whatsapp-mock.ndjson'), AI_PROVIDER: 'mock', JWT_SECRET: 'y'.repeat(40), PUBLIC_URL: `http://127.0.0.1:${PORT}`, OUTBOUND_WEBHOOK_URL: '', CREDITS_SIGNUP_BONUS: '2000', META_WA_ACCESS_TOKEN: 'wa-test-access-token', META_WA_VERIFY_TOKEN: 'wa-test-verify', META_WA_APP_SECRET: 'wa-test-secret', META_WA_PHONE_NUMBER_ID: 'wa-test-phone', META_WA_BUSINESS_NUMBER: '994501234567' },
+    env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${preload}`].filter(Boolean).join(' '), NODE_ENV: 'test', PORT: String(PORT), BASE_PATH: '/ai', DATA_DIR: dataDir, WHATSAPP_MOCK_LOG: path.join(dataDir, 'whatsapp-mock.ndjson'), AI_PROVIDER: 'mock', JWT_SECRET: 'y'.repeat(40), PUBLIC_URL: `http://127.0.0.1:${PORT}`, OUTBOUND_WEBHOOK_URL: '', CREDITS_SIGNUP_BONUS: '2000', META_WA_ACCESS_TOKEN: 'wa-test-access-token', META_WA_VERIFY_TOKEN: 'wa-test-verify', META_WA_APP_SECRET: 'wa-test-secret', META_WA_PHONE_NUMBER_ID: 'wa-test-phone', META_WA_BUSINESS_NUMBER: '994501234567', LIVEKIT_URL: 'wss://test.livekit.cloud', LIVEKIT_API_KEY: 'lk-test-key', LIVEKIT_API_SECRET: 'lk-test-secret' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   proc.stderr.on('data', (d) => process.stderr.write(d));
@@ -115,6 +126,7 @@ test('hazırlıq: qeydiyyat, vakansiya, namizəd, müraciət', async () => {
   applicationId = apps.data[0].id;
   const me = await call('me');
   assert.ok(me.data.credit_costs.voice_interview > 0, 'P2 xərcləri /me-də görünməlidir');
+  assert.equal(me.data.livekit_available, true);
 });
 
 test('WhatsApp: START → razılıq → ardıcıl cavablar → tamamlanma; imtina və dublikat hadisə', async () => {
@@ -152,6 +164,62 @@ test('WhatsApp: START → razılıq → ardıcıl cavablar → tamamlanma; imtin
   const cancelled = await call(`interviews/${declined.data.interview.id}`);
   ok(cancelled);
   assert.equal(cancelled.data.status, 'cancelled');
+});
+
+test('LiveKit: planlama, consent, tokenlər, imzalı webhook, yekun status və HR qiymətləndirməsi', async () => {
+  const qs = await call('question-sets/generate', { method: 'POST', body: { vacancy_id: vacancyId, count: 3 } });
+  ok(qs);
+  const scheduledAt = new Date(Date.now() + 5 * 60_000).toISOString();
+  const created = await call('interviews', {
+    method: 'POST',
+    body: { candidate_id: candidateId, vacancy_id: vacancyId, question_set_id: qs.data.id, mode: 'live', scheduled_at: scheduledAt, duration_min: 30 },
+  });
+  ok(created, 201);
+  assert.equal(created.data.interview.meeting_status, 'scheduled');
+  const interviewId = created.data.interview.id;
+  const token = tokenOf(created.data.link);
+
+  assert.equal((await pub(`public/interviews/${token}/live-token`, { method: 'POST', body: {} })).status, 409);
+  ok(await pub(`public/interviews/${token}/consent`, { method: 'POST', body: { accept: true } }));
+  assert.equal((await pub(`public/interviews/${token}/live-token`, { method: 'POST', body: {} })).status, 409);
+  ok(await pub(`public/interviews/${token}/live-confirm`, { method: 'POST', body: {} }));
+
+  const candidateTicket = await pub(`public/interviews/${token}/live-token`, { method: 'POST', body: {} });
+  ok(candidateTicket);
+  assert.equal(candidateTicket.data.url, 'wss://test.livekit.cloud');
+  assert.ok(candidateTicket.data.token);
+  const hrTicket = await call(`interviews/${interviewId}/live-token`, { method: 'POST', body: {} });
+  ok(hrTicket);
+  assert.ok(hrTicket.data.token);
+
+  const roomName = `reedup-${interviewId}`;
+  const joined = {
+    id: 'lk-event-joined-1',
+    event: 'participant_joined',
+    room: { name: roomName },
+    participant: { identity: `candidate:${candidateId}`, name: 'Namizəd' },
+  };
+  assert.equal((await postLiveKitEvent(joined, null)).status, 401);
+  assert.equal((await postLiveKitEvent(joined)).status, 200);
+  assert.equal((await postLiveKitEvent(joined)).status, 200);
+  let details = await call(`interviews/${interviewId}`);
+  ok(details);
+  assert.equal(details.data.meeting_status, 'in_progress');
+  assert.equal(details.data.participants.length, 1, 'təkrar webhook iştirakçını dublikat yaratmamalıdır');
+
+  assert.equal((await postLiveKitEvent({ id: 'lk-event-finished-1', event: 'room_finished', room: { name: roomName } })).status, 200);
+  details = await call(`interviews/${interviewId}`);
+  ok(details);
+  assert.equal(details.data.meeting_status, 'completed');
+  const evaluation = await call(`interviews/${interviewId}/evaluation`, {
+    method: 'PUT',
+    body: { rating: 5, notes: 'Strukturlaşdırılmış cavablar verdi.' },
+  });
+  ok(evaluation);
+  assert.equal(evaluation.data.rating, 5);
+  assert.equal((await call(`interviews/${interviewId}/evaluations`)).data.length, 1);
+  const report = await call(`interviews/${interviewId}/report`, { method: 'POST', body: {} });
+  assert.equal(report.status, 409, 'qeydə alınmayan canlı görüş üçün AI hesabatı yaradılmamalıdır');
 });
 
 test('səsli müsahibə: media yüklənir, transkript, follow-up, hesabat; ləğvdə kredit qaytarılır', async () => {
@@ -479,7 +547,13 @@ test('statik fayllar: ETag/304, gzip, açıq tanıtım səhifəsi və qiymətlə
   assert.match(await js.text(), /function boot/); // fetch gzip-i özü açır
   const w = await fetch(`${ROOT}welcome`);
   assert.equal(w.status, 200);
-  assert.match(await w.text(), /assets\/landing\.js/);
+  const landing = await w.text();
+  assert.match(landing, /assets\/landing\.js/);
+  assert.match(landing, /assets\/brand\/reedup-mark\.svg/);
+  const logo = await fetch(`${ROOT}assets/brand/reedup-mark.svg`);
+  assert.equal(logo.status, 200);
+  assert.equal(logo.headers.get('content-type'), 'image/svg+xml');
+  assert.match(await logo.text(), /<svg/);
   const p = await pub('pricing');
   ok(p);
   assert.equal(p.data.credit_costs.cv_score, 1);

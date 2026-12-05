@@ -293,6 +293,35 @@ const MIGRATIONS = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')), processed_at TEXT
   );
   `,
+  // 7 — Live video interviews and private HR evaluations
+  `
+  ALTER TABLE interviews ADD COLUMN scheduled_at TEXT;
+  ALTER TABLE interviews ADD COLUMN meeting_duration_min INTEGER;
+  ALTER TABLE interviews ADD COLUMN meeting_status TEXT NOT NULL DEFAULT 'none'
+    CHECK (meeting_status IN ('none','scheduled','confirmed','in_progress','completed','missed','cancelled'));
+  ALTER TABLE interviews ADD COLUMN live_room_name TEXT;
+  CREATE UNIQUE INDEX idx_interviews_live_room ON interviews(live_room_name) WHERE live_room_name IS NOT NULL;
+  CREATE TABLE interview_participants (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    interview_id TEXT NOT NULL REFERENCES interviews(id) ON DELETE CASCADE,
+    identity TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('hr','candidate')),
+    display_name TEXT NOT NULL, joined_at TEXT, left_at TEXT,
+    UNIQUE(interview_id, identity)
+  );
+  CREATE TABLE livekit_webhook_events (
+    id TEXT PRIMARY KEY, interview_id TEXT NOT NULL REFERENCES interviews(id) ON DELETE CASCADE,
+    event TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE interview_evaluations (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    interview_id TEXT NOT NULL REFERENCES interviews(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    rating INTEGER CHECK (rating BETWEEN 1 AND 5), notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(interview_id, user_id)
+  );
+  CREATE INDEX idx_interview_participants ON interview_participants(interview_id);
+  CREATE INDEX idx_interview_evaluations ON interview_evaluations(company_id, interview_id);
+  `,
 ];
 
 export const mediaDir = path.join(config.dataDir, 'media');

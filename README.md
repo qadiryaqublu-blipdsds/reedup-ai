@@ -1,6 +1,6 @@
 # Reedup AI — Recruitment & HR Automation (P1)
 
-Reedup üçün ayrıca, modul şəklində qurulmuş AI xidməti. Mövcud saytın yanında eyni domendə (`https://reedup.az/ai/`) işləyir, mövcud kodu dəyişmir və Reedup ATS-i ilə API vasitəsilə inteqrasiya olunur. Dizayn mövcud Reedup "Haqqımızda" və "Maaş kalkulyatoru" səhifələrinin üslubundadır (Inter/Onest, meşə yaşılı, kartlar, faiz halqası, bar qrafikləri).
+Reedup üçün ayrıca, modul şəklində qurulmuş AI xidməti. Mövcud saytın yanında eyni domendə (`https://reedup.az/ai/`) işləyir, mövcud kodu dəyişmir və Reedup ATS-i ilə API vasitəsilə inteqrasiya olunur. Dizayn Inter tipoqrafiyasına, jade/teal və slate rəng palitrasına, kartlara, faiz halqalarına və bar qrafiklərinə əsaslanır.
 
 ## P1 modulları (hamısı işlək, real backend ilə)
 
@@ -107,6 +107,22 @@ META_WA_GRAPH_VERSION=v22.0
 
 Meta tətbiqində webhook callback URL-ni `https://<domen>/api/webhooks/whatsapp` olaraq qurun, eyni `META_WA_VERIFY_TOKEN`-u verification token kimi verin və `messages` hadisəsinə abunə olun. Namizəd dəvət linkindən söhbəti özü başladır; sistem müsahibə razılığını alandan sonra sualları göndərir. Dəvət və cavablar yalnız serverdə işlənir, webhook imzası `META_WA_APP_SECRET` ilə yoxlanır. Namizədi əvvəlcədən sərbəst mətnlə mesajlandırmır.
 
+## Canlı video müsahibələri (LiveKit Cloud)
+
+LiveKit Cloud layihəsi yaradın və aşağıdakı dəyişənləri serverin mühitində (məsələn, Railway Variables) saxlayın:
+
+```
+LIVEKIT_URL=wss://<project>.livekit.cloud
+LIVEKIT_API_KEY=...
+LIVEKIT_API_SECRET=...
+```
+
+LiveKit layihəsinin Webhooks bölməsində callback URL-ni `https://<domen>/api/webhooks/livekit` olaraq təyin edin; `BASE_PATH=/ai` istifadə edilirsə URL `https://<domen>/ai/api/webhooks/livekit` olur. Webhook imzası serverdə yoxlanır və hadisələrin təkrar çatdırılması deduplikasiya edilir. Server LiveKit açarları hazır deyilsə canlı görüş yaratmaq bağlanır.
+
+Görüş vaxtı HR panelindən seçilir, namizəd razılıq verdikdən sonra iştirakını təsdiqləyir. Kamera, mikrofon və ekran paylaşımı LiveKit vasitəsilə ötürülür; görüşlər qeydə alınmır və HR qiymətləndirməsini ayrıca əlavə edir. İştirakçı tokenləri serverdə, görüş otağı və rol üçün məhdud hüquqla yaradılır və 15 dəqiqəyə bitir.
+
+Async səs/video cavabları LiveKit-dən ayrı olaraq `DATA_DIR/media` qovluğunda qalır. Bu qovluq üçün deploy mühitində persistent disk/volume qoşun və `MEDIA_RETENTION_DAYS` ilə saxlanma müddətini müəyyən edin.
+
 ## Kreditlər
 
 Defolt qiymətlər (`server/config.js`, 1 kredit = 0.10 AZN ilkin təklif): CV balı 1, uyğunlaşdırma 2, vakansiya mətni 2, sual dəsti 2, müsahibə hesabatı 5, assistent mesajı 1, analitika şərhi 3, məktub 1. Yeni şirkət `CREDITS_SIGNUP_BONUS` qədər kredit alır. Kredit artırmaq (ödənişdən sonra) üçün serverdə:
@@ -142,4 +158,4 @@ deploy/      nginx və systemd nümunələri
 test/        inteqrasiya testləri
 ```
 
-Növbəti mərhələlər (P2/P3): səsli və video müsahibə, psixometrik testlər, kompetensiya xəritəsi, referans yoxlaması, onboarding — eyni AI Service Layer üzərində ayrıca modullar kimi.
+P2/P3 modulları ayrıca inteqrasiya testləri ilə yoxlanılır. Canlı görüşlər LiveKit Cloud üzərindən aparılır və qeyd edilmir; async səs/video cavabları isə serverin persistent `DATA_DIR/media` saxlanıcısında qalır.

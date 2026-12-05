@@ -31,15 +31,16 @@ app.use(helmet({
       'img-src': ["'self'", 'data:'],
       'media-src': ["'self'", 'blob:'],
       'script-src': ["'self'"],
-      'connect-src': ["'self'"],
+      'connect-src': ["'self'", ...(config.livekit.url ? [config.livekit.url] : [])],
       'frame-ancestors': ["'self'"],
     },
   },
 }));
 app.use(express.json({
   limit: '2mb',
+  type: ['application/json', 'application/webhook+json'],
   verify: (req, _res, buffer) => {
-    if (req.originalUrl.includes('/api/webhooks/whatsapp')) req.rawBody = Buffer.from(buffer);
+    if (req.originalUrl.includes('/api/webhooks/whatsapp') || req.originalUrl.includes('/api/webhooks/livekit')) req.rawBody = Buffer.from(buffer);
   },
 }));
 app.use(cookieParser());
@@ -74,6 +75,7 @@ function sendStatic(req, res, file) {
   res.end(e.buf);
 }
 const assetsDir = path.join(pub, 'assets');
+router.get('/assets/livekit-client.js', (req, res) => sendStatic(req, res, path.join(ROOT, 'node_modules', 'livekit-client', 'dist', 'livekit-client.umd.js')));
 router.get('/assets/*', (req, res) => {
   const file = path.resolve(assetsDir, '.' + path.posix.normalize('/' + req.params[0]));
   if (!file.startsWith(assetsDir + path.sep)) return res.status(404).end();

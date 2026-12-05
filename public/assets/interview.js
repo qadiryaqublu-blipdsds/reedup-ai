@@ -1,5 +1,7 @@
 // Namizəd üçün AI müsahibə səhifəsi (giriş tələb etmir, token ilə): yazılı, səsli və video rejimlər.
 // Səsli/video rejimdə cavab mikrofon/kamera ilə yazılır; video AI-yə göndərilmir — yalnız səs mətnə çevrilir.
+import { mountLiveRoom } from './live-room.js';
+
 const token = location.pathname.split('/').filter(Boolean).pop();
 const API = new URL(`../api/public/interviews/${encodeURIComponent(token)}`, location.href).pathname;
 const $ = (s) => document.querySelector(s);
@@ -69,6 +71,7 @@ function intro(d) {
 function render(d) {
   if (d.status === 'completed') return done();
   if (d.mode === 'whatsapp') return whatsappStart(d);
+  if (d.mode === 'live') return liveLobby(d);
   if (!d.consent_given) return intro(d);
   if (d.mode === 'voice' || d.mode === 'video') return mediaInterview(d);
   const answers = Object.fromEntries((d.answers || []).map((a) => [a.question_id, a.answer]));
@@ -94,6 +97,49 @@ function render(d) {
     if (empty && !confirm(`${empty} suala cavab verilməyib. Yenə də təqdim edilsin? Təqdimatdan sonra dəyişiklik mümkün deyil.`)) return;
     const btn = e.submitter; btn.disabled = true; btn.textContent = 'Göndərilir…';
     try { clearTimeout(t); await call('/submit', 'POST', { answers: list }); done(); } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = 'Cavabları təqdim et'; }
+  });
+}
+
+function liveLobby(d) {
+  const statusLabels = { scheduled: 'Təyin edildi', confirmed: 'Təsdiqləndi', in_progress: 'Davam edir', completed: 'Tamamlandı', missed: 'Buraxıldı', cancelled: 'Ləğv edildi' };
+  view.innerHTML = `
+    <section class="page-hero"><div><span class="kicker"><i></i>Canlı video müsahibə</span>
+      <div class="title"><span class="hero-icon">🎥</span><div><h1>${d.candidate_first_name ? `Salam, ${esc(d.candidate_first_name)}!` : 'Canlı müsahibə'}</h1>
+      <p>${esc(d.company || '')}${d.vacancy ? ` · ${esc(d.vacancy)}` : ''}</p></div></div></div></section>
+    <div class="card">
+      <h2>Görüş məlumatı</h2>
+      <div class="list-item"><span>Vaxt</span><b>${new Date(d.scheduled_at).toLocaleString('az-AZ', { dateStyle: 'medium', timeStyle: 'short' })}</b></div>
+      <div class="list-item" style="margin-top:8px"><span>Müddət</span><b>${d.meeting_duration_min} dəqiqə</b></div>
+      <div class="list-item" style="margin-top:8px"><span>Status</span><span class="badge ${d.meeting_status === 'completed' ? 'g' : 'b'}">${esc(statusLabels[d.meeting_status] || d.meeting_status)}</span></div>
+      <p class="muted small" style="margin-top:12px">Canlı səs və video LiveKit Cloud vasitəsilə ötürülür. Görüş qeydə alınmır. Kamera və mikrofon yalnız qoşulmaq istədiyiniz zaman aktivləşir.</p>
+      ${!d.consent_given ? `<label class="check" style="margin-top:16px"><input type="checkbox" id="live-consent"> Canlı görüşdə səs və videomun LiveKit Cloud üzərindən ötürülməsinə razıyam.</label><button class="btn pri block" id="live-consent-start" style="margin-top:12px" disabled>Davam et</button>` : ''}
+      ${d.consent_given && d.meeting_status === 'scheduled' ? '<button class="btn pri block" id="live-confirm" style="margin-top:16px">İştirakı təsdiqlə</button>' : ''}
+      ${d.consent_given && d.meeting_status === 'confirmed' ? '<button class="btn pri block" id="live-join" style="margin-top:16px">Görüşə qoşul</button>' : ''}
+      ${d.consent_given && d.meeting_status === 'in_progress' ? '<button class="btn pri block" id="live-join" style="margin-top:16px">Görüşə yenidən qoşul</button>' : ''}
+      ${['completed', 'missed', 'cancelled'].includes(d.meeting_status) ? '<div class="notice" style="margin-top:14px">Bu görüş üçün qoşulma bağlıdır. İşəgötürənlə əlaqə saxlayın.</div>' : ''}
+      <div id="live-lobby-error" class="muted small" role="status" style="margin-top:10px"></div>
+      <div id="live-room-mount" style="margin-top:16px"></div>
+    </div>`;
+  $('#live-consent')?.addEventListener('change', (e) => { $('#live-consent-start').disabled = !e.target.checked; });
+  $('#live-consent-start')?.addEventListener('click', async (e) => {
+    e.currentTarget.disabled = true;
+    try { liveLobby(await call('/consent', 'POST', { accept: true })); }
+    catch (err) { $('#live-lobby-error').textContent = err.message; e.currentTarget.disabled = false; }
+  });
+  $('#live-confirm')?.addEventListener('click', async (e) => {
+    e.currentTarget.disabled = true;
+    try { liveLobby(await call('/live-confirm', 'POST', {})); }
+    catch (err) { $('#live-lobby-error').textContent = err.message; e.currentTarget.disabled = false; }
+  });
+  $('#live-join')?.addEventListener('click', async (e) => {
+    e.currentTarget.disabled = true;
+    try {
+      const requestTicket = () => call('/live-token', 'POST', {});
+      await mountLiveRoom($('#live-room-mount'), { ticket: await requestTicket(), requestTicket });
+    } catch (err) {
+      $('#live-lobby-error').textContent = err.message;
+      e.currentTarget.disabled = false;
+    }
   });
 }
 

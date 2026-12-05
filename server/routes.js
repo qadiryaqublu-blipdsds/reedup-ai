@@ -19,6 +19,7 @@ import * as analytics from './modules/analytics.js';
 import * as assistant from './modules/assistant.js';
 import * as email from './modules/email.js';
 import * as whatsapp from './modules/whatsapp.js';
+import * as livekit from './modules/livekit.js';
 import * as ext from './routes-ext.js';
 
 const upload = multer({
@@ -122,6 +123,8 @@ export function buildRouter() {
     if (req.body?.accept !== true) throw new HttpError(400, 'Razılıq tələb olunur');
     res.json(iv.giveConsent(req.params.token));
   }));
+  r.post('/public/interviews/:token/live-confirm', publicLimiter, wrap(async (req, res) => res.json(iv.confirmLiveInterview(req.params.token))));
+  r.post('/public/interviews/:token/live-token', publicLimiter, wrap(async (req, res) => res.json(await iv.candidateLiveToken(req.params.token))));
   r.put('/public/interviews/:token/answers', publicLimiter, wrap(async (req, res) => res.json(iv.saveAnswers(req.params.token, req.body?.answers))));
   r.post('/public/interviews/:token/submit', publicLimiter, wrap(async (req, res) => res.json(await iv.submitInterview(req.params.token, req.body?.answers))));
 
@@ -167,7 +170,7 @@ export function buildRouter() {
 
   r.get('/me', (req, res) => {
     const company = one('SELECT id, name, credits, monthly_credit_limit, api_key_prefix, created_at FROM companies WHERE id = ?', req.companyId);
-    res.json({ user: req.user, company: { ...company, month_usage: monthlyUsage(req.companyId) }, provider: config.ai.provider, smtp: email.smtpConfigured(), imap: email.imapConfigured(), credit_costs: config.credits.cost, media_retention_days: config.media.retentionDays });
+    res.json({ user: req.user, company: { ...company, month_usage: monthlyUsage(req.companyId) }, provider: config.ai.provider, smtp: email.smtpConfigured(), imap: email.imapConfigured(), livekit_available: livekit.liveKitAvailable(), credit_costs: config.credits.cost, media_retention_days: config.media.retentionDays });
   });
 
   // Canlı hadisələr (bildiriş, gələn məktub) — EventSource
@@ -353,11 +356,27 @@ export function buildRouter() {
   r.put('/question-sets/:id', requireRole('hr'), wrap(async (req, res) => res.json(iv.updateQuestionSet(req.companyId, req.params.id, req.body || {}))));
   r.get('/interviews', (req, res) => res.json(iv.listInterviews(req.companyId, { vacancyId: req.query.vacancy_id, status: req.query.status })));
   r.post('/interviews', requireRole('hr'), wrap(async (req, res) => {
-    const out = iv.createInterview({ companyId: req.companyId, userId: req.user.id, candidateId: req.body?.candidate_id, vacancyId: req.body?.vacancy_id, questionSetId: req.body?.question_set_id, expiresDays: Number(req.body?.expires_days) || 7, timeLimitMin: Number(req.body?.time_limit_min) || null, mode: req.body?.mode || 'text', maxFollowups: Number(req.body?.max_followups) || 0, answerLimitSec: Number(req.body?.answer_limit_sec) || null });
+    const out = iv.createInterview({ companyId: req.companyId, userId: req.user.id, candidateId: req.body?.candidate_id, vacancyId: req.body?.vacancy_id, questionSetId: req.body?.question_set_id, expiresDays: Number(req.body?.expires_days) || 7, timeLimitMin: Number(req.body?.time_limit_min) || null, mode: req.body?.mode || 'text', maxFollowups: Number(req.body?.max_followups) || 0, answerLimitSec: Number(req.body?.answer_limit_sec) || null, scheduledAt: req.body?.scheduled_at, durationMin: req.body?.duration_min });
     audit(req, 'interview.create', 'interview', out.interview.id);
     res.status(201).json({ interview: out.interview, link: out.link, whatsapp_link: out.interview.mode === 'whatsapp' ? whatsapp.startLink(out.token) : null });
   }));
   r.get('/interviews/:id', (req, res, next) => { const x = iv.getInterview(req.companyId, req.params.id); x ? res.json(x) : next(new HttpError(404, 'Tapılmadı')); });
+  r.post('/interviews/:id/live-token', requireRole('hr'), wrap(async (req, res) => {
+    const token = await iv.hrLiveToken(req.companyId, req.params.id, req.user);
+    audit(req, 'interview.live_join', 'interview', req.params.id);
+    res.json(token);
+  }));
+  r.post('/interviews/:id/reschedule', requireRole('hr'), wrap(async (req, res) => {
+    const out = iv.rescheduleLiveInterview(req.companyId, req.params.id, req.body?.scheduled_at, req.body?.duration_min);
+    audit(req, 'interview.reschedule', 'interview', req.params.id, { scheduled_at: out.scheduled_at });
+    res.json(out);
+  }));
+  r.get('/interviews/:id/evaluations', requireRole('hr'), (req, res) => res.json(iv.listEvaluations(req.companyId, req.params.id)));
+  r.put('/interviews/:id/evaluation', requireRole('hr'), (req, res) => {
+    const out = iv.saveEvaluation(req.companyId, req.params.id, req.user.id, req.body || {});
+    audit(req, 'interview.evaluate', 'interview', req.params.id, { rating: out.rating });
+    res.json(out);
+  });
   r.post('/interviews/:id/report', requireRole('hr'), aiLimiter, wrap(async (req, res) => res.json(await iv.generateReport({ companyId: req.companyId, userId: req.user.id, interviewId: req.params.id }))));
   // Dəvət: əvvəl qaralama (AI), sonra HR "Göndər" düyməsi ilə təsdiqləyir
   // Qeyd: companyId/userId sorğu gövdəsindən GƏLMİR (başqa şirkətin məlumatına müraciətin qarşısı alınır)

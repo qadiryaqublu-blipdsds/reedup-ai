@@ -119,6 +119,11 @@ export const config = {
     retentionDays: num('MEDIA_RETENTION_DAYS', 180),
     maxUploadMb: num('MAX_MEDIA_MB', 40),
   },
+  livekit: {
+    url: env('LIVEKIT_URL', ''),
+    apiKey: env('LIVEKIT_API_KEY', ''),
+    apiSecret: env('LIVEKIT_API_SECRET', ''),
+  },
   automation: {
     intervalMin: num('AUTOMATION_INTERVAL_MIN', 15),
   },

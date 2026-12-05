@@ -6,6 +6,7 @@ import { audit, one } from './db.js';
 import { requireRole, HttpError } from './auth.js';
 import * as media from './modules/media.js';
 import * as iv from './modules/interviews.js';
+import * as livekit from './modules/livekit.js';
 import * as asm from './modules/assessments.js';
 import * as comp from './modules/competency.js';
 import * as salary from './modules/salary.js';
@@ -42,6 +43,11 @@ export function mountPublic(r) {
   r.post('/webhooks/whatsapp', wrap(async (req, res) => {
     if (!whatsapp.validSignature(req.rawBody, req.get('x-hub-signature-256'))) throw new HttpError(401, 'WhatsApp webhook imzası yanlışdır');
     await whatsapp.receiveWebhook(req.body);
+    res.status(200).send('EVENT_RECEIVED');
+  }));
+  r.post('/webhooks/livekit', wrap(async (req, res) => {
+    const event = await livekit.verifyWebhook(req.rawBody?.toString('utf8'), req.get('authorization'));
+    iv.handleLiveKitEvent(event);
     res.status(200).send('EVENT_RECEIVED');
   }));
 
