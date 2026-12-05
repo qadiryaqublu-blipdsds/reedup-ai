@@ -371,6 +371,18 @@ const MIGRATIONS = [
   );
   CREATE INDEX idx_aggregator_runs_source ON aggregator_runs(company_id, source_id, id DESC);
   `,
+  // 9 — partner API submissions with per-listing rights attestation
+  `
+  ALTER TABLE aggregator_jobs ADD COLUMN origin TEXT NOT NULL DEFAULT 'feed' CHECK (origin IN ('feed','partner_api'));
+  ALTER TABLE aggregator_jobs ADD COLUMN source_url TEXT;
+  ALTER TABLE aggregator_jobs ADD COLUMN source_name TEXT;
+  ALTER TABLE aggregator_jobs ADD COLUMN rights_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (rights_confirmed IN (0,1));
+  ALTER TABLE aggregator_jobs ADD COLUMN rights_note TEXT;
+  ALTER TABLE aggregator_jobs ADD COLUMN terms_url TEXT;
+  ALTER TABLE aggregator_jobs ADD COLUMN external_id TEXT;
+  CREATE UNIQUE INDEX idx_aggregator_jobs_external ON aggregator_jobs(company_id, external_id) WHERE external_id IS NOT NULL;
+  CREATE INDEX idx_aggregator_jobs_partner_fresh ON aggregator_jobs(company_id, origin, updated_at);
+  `,
 ];
 
 export const mediaDir = path.join(config.dataDir, 'media');

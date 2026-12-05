@@ -162,6 +162,10 @@ export function buildRouter() {
     if (!v) throw new HttpError(404, 'Vakansiya tapılmadı');
     res.json(cv.rankingForVacancy(req.companyId, v.id));
   }));
+  integ.post('/jobs', publicLimiter, wrap(async (req, res) => {
+    const result = aggregator.submitPartnerJob(req.companyId, req.body || {});
+    res.status(result.created ? 201 : 200).json(result);
+  }));
   integ.get('/jobs', publicLimiter, (req, res) => res.json(aggregator.publicJobs(req.companyId, {
     q: req.query.q, location: req.query.location, employmentType: req.query.type,
     page: req.query.page, limit: req.query.limit,

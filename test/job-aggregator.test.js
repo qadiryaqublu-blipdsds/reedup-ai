@@ -135,6 +135,58 @@ test('public feed returns only approved, fresh jobs for its tenant', () => {
   assert.equal(aggregator.publicJobs('co_agg_test').total, 0);
 });
 
+test('partner API requires rights, queues moderation, deduplicates, and re-moderates changes', () => {
+  const input = {
+    external_id: 'partner-position-1',
+    title: 'Partner data analyst',
+    employer: 'Partner LLC',
+    location: 'Baku',
+    employment_type: 'full-time',
+    description: 'Build business reports',
+    source_name: 'Partner LLC',
+    source_url: 'https://employer.example/jobs/analyst?utm_source=reedup',
+    terms_url: 'https://employer.example/terms',
+    rights_confirmed: true,
+    rights_note: 'Employer has authorized Reedup to publish this vacancy.',
+  };
+  assert.throws(
+    () => aggregator.submitPartnerJob('co_agg_test', { ...input, rights_confirmed: false }),
+    { status: 400 },
+  );
+  assert.throws(
+    () => aggregator.submitPartnerJob('co_agg_test', { ...input, terms_url: 'http://employer.example/terms' }),
+    { status: 400 },
+  );
+
+  const submitted = aggregator.submitPartnerJob('co_agg_test', input);
+  assert.equal(submitted.created, true);
+  assert.equal(submitted.status, 'pending');
+  assert.equal(aggregator.publicJobs('co_agg_test', { q: input.title }).total, 0);
+  const pending = aggregator.listJobs('co_agg_test', { q: input.title })[0];
+  assert.equal(pending.source_name, 'Partner LLC');
+  assert.equal(pending.rights_confirmed, true);
+
+  aggregator.moderateJob('co_agg_test', null, submitted.id, 'approved');
+  const repeated = aggregator.submitPartnerJob('co_agg_test', input);
+  assert.deepEqual(repeated, {
+    id: submitted.id, external_id: input.external_id, status: 'approved', created: false, changed: false,
+  });
+  const feed = aggregator.publicJobs('co_agg_test', { q: input.title });
+  assert.equal(feed.total, 1);
+  assert.equal(feed.items[0].source_url, 'https://employer.example/jobs/analyst');
+  assert.equal(feed.items[0].source_name, 'Partner LLC');
+  assert.equal(aggregator.publicJobs('co_agg_other', { q: input.title }).total, 0);
+
+  const revised = aggregator.submitPartnerJob('co_agg_test', { ...input, title: 'Senior partner data analyst' });
+  assert.equal(revised.status, 'pending');
+  assert.equal(revised.changed, true);
+  assert.equal(aggregator.publicJobs('co_agg_test', { q: 'Senior partner' }).total, 0);
+  assert.throws(
+    () => aggregator.submitPartnerJob('co_agg_test', { ...input, external_id: 'partner-position-2', title: 'Senior partner data analyst' }),
+    { status: 409 },
+  );
+});
+
 test('authorized RSS collection imports and deduplicates feed records', async () => {
   const source = aggregator.saveSource('co_agg_other', null, sourceInput({
     source_key: 'jobsearch_az',

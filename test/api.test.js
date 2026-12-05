@@ -219,8 +219,45 @@ test('inteqrasiya API (X-Api-Key) — vakansiya və müraciət', async () => {
   const publicJobs = await call('v1/jobs', { headers: { 'x-api-key': key } });
   assert.equal(publicJobs.status, 200);
   assert.deepEqual(publicJobs.data.items, []);
+  const submitted = await call('v1/jobs', { method: 'POST', headers: { 'x-api-key': key }, body: {
+    external_id: 'partner-123',
+    title: 'Partner data analyst',
+    employer: 'Partner LLC',
+    source_name: 'Partner LLC',
+    source_url: 'https://employer.example/jobs/partner-123',
+    terms_url: 'https://employer.example/terms',
+    rights_confirmed: true,
+    rights_note: 'Employer has authorized Reedup to publish this vacancy.',
+  } });
+  assert.equal(submitted.status, 201, JSON.stringify(submitted.data));
+  assert.equal(submitted.data.status, 'pending');
+  const notYetPublic = await call('v1/jobs', { headers: { 'x-api-key': key } });
+  assert.deepEqual(notYetPublic.data.items, []);
+  const moderated = await call(`aggregator/jobs/${submitted.data.id}/moderation`, { method: 'PUT', body: { status: 'approved' } });
+  assert.equal(moderated.data.status, 'approved');
+  const partnerFeed = await call('v1/jobs', { headers: { 'x-api-key': key } });
+  assert.equal(partnerFeed.data.total, 1);
+  assert.equal(partnerFeed.data.items[0].source_name, 'Partner LLC');
+  const repeated = await call('v1/jobs', { method: 'POST', headers: { 'x-api-key': key }, body: {
+    external_id: 'partner-123',
+    title: 'Partner data analyst',
+    employer: 'Partner LLC',
+    source_name: 'Partner LLC',
+    source_url: 'https://employer.example/jobs/partner-123',
+    terms_url: 'https://employer.example/terms',
+    rights_confirmed: true,
+    rights_note: 'Employer has authorized Reedup to publish this vacancy.',
+  } });
+  assert.equal(repeated.status, 200);
+  assert.equal(repeated.data.status, 'approved');
   const unauthenticatedJobs = await fetch(`${BASE}v1/jobs`);
   assert.equal(unauthenticatedJobs.status, 401);
+  const unauthenticatedSubmission = await fetch(`${BASE}v1/jobs`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ external_id: 'unauthenticated', title: 'Should be rejected' }),
+  });
+  assert.equal(unauthenticatedSubmission.status, 401);
 });
 
 test('kredit limiti və kreditsiz əməliyyatın bloklanması', async () => {

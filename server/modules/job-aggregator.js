@@ -180,6 +180,15 @@ export function listJobs(companyId, { status = 'pending', q = '', limit = 100 } 
   return all(
     `SELECT j.id, j.title, j.employer, j.location, j.employment_type, j.description,
             j.salary_min, j.salary_max, j.currency, j.published_at, j.status, j.created_at, j.updated_at,
+            j.origin, j.source_name AS partner_source_name, j.source_url AS partner_source_url,
+            CASE WHEN j.origin = 'partner_api' THEN j.rights_confirmed ELSE EXISTS (
+              SELECT 1 FROM aggregator_job_sources js JOIN aggregator_sources s ON s.id = js.source_id
+              WHERE js.company_id = j.company_id AND js.job_id = j.id AND s.enabled = 1 AND s.rights_confirmed = 1
+            ) END AS rights_confirmed,
+            coalesce(j.rights_note, (SELECT s.rights_note FROM aggregator_job_sources js JOIN aggregator_sources s ON s.id = js.source_id
+              WHERE js.company_id = j.company_id AND js.job_id = j.id ORDER BY js.last_seen_at DESC LIMIT 1)) AS rights_note,
+            coalesce(j.terms_url, (SELECT s.terms_url FROM aggregator_job_sources js JOIN aggregator_sources s ON s.id = js.source_id
+              WHERE js.company_id = j.company_id AND js.job_id = j.id ORDER BY js.last_seen_at DESC LIMIT 1)) AS terms_url,
             (SELECT COUNT(*) FROM aggregator_job_sources js WHERE js.company_id = j.company_id AND js.job_id = j.id) AS source_count,
             (SELECT s.source_key FROM aggregator_job_sources js JOIN aggregator_sources s ON s.id = js.source_id
               WHERE js.company_id = j.company_id AND js.job_id = j.id ORDER BY js.last_seen_at DESC LIMIT 1) AS source_key,
@@ -187,7 +196,12 @@ export function listJobs(companyId, { status = 'pending', q = '', limit = 100 } 
               WHERE js.company_id = j.company_id AND js.job_id = j.id ORDER BY js.last_seen_at DESC LIMIT 1) AS source_url
      FROM aggregator_jobs j WHERE ${where} ORDER BY j.updated_at DESC LIMIT ?`,
     ...params,
-  ).map((row) => ({ ...row, source_name: row.source_key ? sourceName(row.source_key) : null }));
+  ).map((row) => ({
+    ...row,
+    source_name: row.source_key ? sourceName(row.source_key) : row.partner_source_name,
+    source_url: row.source_url || row.partner_source_url,
+    rights_confirmed: !!row.rights_confirmed,
+  }));
 }
 
 export function dashboard(companyId) {
@@ -246,9 +260,12 @@ export function disableSource(companyId, sourceId) {
 
 export function moderateJob(companyId, userId, jobId, status) {
   if (!['approved', 'rejected', 'removed'].includes(status)) fail(400, 'Status təsdiq, imtina və ya lentdən çıxarma olmalıdır');
-  const job = one('SELECT id, status FROM aggregator_jobs WHERE id = ? AND company_id = ?', jobId, companyId);
+  const job = one('SELECT id, status, origin, rights_confirmed FROM aggregator_jobs WHERE id = ? AND company_id = ?', jobId, companyId);
   if (!job) fail(404, 'Vakansiya tapılmadı');
-  if (status === 'approved' && !one(
+  if (status === 'approved' && job.origin === 'partner_api' && !job.rights_confirmed) {
+    fail(409, 'Partnyorun təkrar dərc icazəsi təsdiqlənməyib');
+  }
+  if (status === 'approved' && job.origin !== 'partner_api' && !one(
     `SELECT 1 FROM aggregator_job_sources js JOIN aggregator_sources s ON s.id = js.source_id
      WHERE js.company_id = ? AND js.job_id = ? AND s.enabled = 1 AND s.rights_confirmed = 1
        AND js.last_seen_at >= datetime('now', ?) LIMIT 1`,
@@ -259,6 +276,76 @@ export function moderateJob(companyId, userId, jobId, status) {
     status, userId, jobId, companyId,
   );
   return { ok: true, status };
+}
+
+export function submitPartnerJob(companyId, input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) fail(400, 'Vakansiya JSON obyekti olmalıdır');
+  if (input.rights_confirmed !== true) fail(400, 'Təkrar dərc icazəsini təsdiqləyin');
+  if (typeof input.rights_note !== 'string') fail(400, 'Təkrar dərc icazəsinin əsasını qeyd edin');
+  const rightsNote = cleanText(input.rights_note, 1000);
+  if (rightsNote.length < 12) fail(400, 'Təkrar dərc icazəsinin əsasını qeyd edin');
+  const termsUrl = canonicalUrl(input.terms_url);
+  if (!termsUrl) fail(400, 'İcazəni təsdiqləyən HTTPS terms və ya sənəd linki tələb olunur');
+  const externalId = cleanText(input.external_id, 300);
+  if (!externalId) fail(400, 'Partnyor sistemindəki external_id tələb olunur');
+  const job = normalizeFeedItem({ ...input, url: input.source_url });
+  if (!job) fail(400, 'title və HTTPS source_url tələb olunur');
+  const partnerName = cleanText(input.source_name || input.employer || 'Partnyor API', 200);
+  const existing = one(
+    `SELECT id, fingerprint, title, employer, location, employment_type, description,
+            salary_min, salary_max, currency, published_at, source_url, source_name, terms_url, rights_note, status
+     FROM aggregator_jobs WHERE company_id = ? AND external_id = ?`,
+    companyId, externalId,
+  );
+  const duplicate = one(
+    'SELECT id FROM aggregator_jobs WHERE company_id = ? AND fingerprint = ? AND external_id IS NOT ? LIMIT 1',
+    companyId, job.fingerprint, externalId,
+  );
+  if (duplicate) fail(409, 'Eyni vakansiya artıq başqa external_id ilə mövcuddur', 'duplicate_job');
+
+  if (existing) {
+    const changed = [
+      existing.fingerprint !== job.fingerprint,
+      existing.title !== job.title,
+      existing.employer !== job.employer,
+      existing.location !== job.location,
+      existing.employment_type !== job.employmentType,
+      existing.description !== job.description,
+      existing.salary_min !== job.salaryMin,
+      existing.salary_max !== job.salaryMax,
+      existing.currency !== job.currency,
+      existing.published_at !== job.publishedAt,
+      existing.source_url !== job.canonicalUrl,
+      existing.source_name !== partnerName,
+      existing.terms_url !== termsUrl,
+      existing.rights_note !== rightsNote,
+    ].some(Boolean);
+    const status = changed ? 'pending' : existing.status;
+    run(
+      `UPDATE aggregator_jobs SET fingerprint = ?, title = ?, employer = ?, location = ?, employment_type = ?,
+       description = ?, salary_min = ?, salary_max = ?, currency = ?, published_at = ?, source_url = ?,
+       source_name = ?, rights_confirmed = 1, rights_note = ?, terms_url = ?, status = ?,
+       moderated_by = CASE WHEN ? = 'pending' THEN NULL ELSE moderated_by END,
+       moderated_at = CASE WHEN ? = 'pending' THEN NULL ELSE moderated_at END,
+       updated_at = datetime('now') WHERE id = ? AND company_id = ?`,
+      job.fingerprint, job.title, job.employer, job.location, job.employmentType, job.description,
+      job.salaryMin, job.salaryMax, job.currency, job.publishedAt, job.canonicalUrl,
+      partnerName, rightsNote, termsUrl, status, status, status, existing.id, companyId,
+    );
+    return { id: existing.id, external_id: externalId, status, created: false, changed };
+  }
+
+  const jobId = id('job');
+  run(
+    `INSERT INTO aggregator_jobs (id, company_id, fingerprint, title, employer, location, employment_type,
+     description, salary_min, salary_max, currency, published_at, status, origin, source_url, source_name,
+     rights_confirmed, rights_note, terms_url, external_id)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'pending','partner_api',?,?,1,?,?,?)`,
+    jobId, companyId, job.fingerprint, job.title, job.employer, job.location, job.employmentType,
+    job.description, job.salaryMin, job.salaryMax, job.currency, job.publishedAt,
+    job.canonicalUrl, partnerName, rightsNote, termsUrl, externalId,
+  );
+  return { id: jobId, external_id: externalId, status: 'pending', created: true };
 }
 
 function decodeEntities(value) {
@@ -621,11 +708,14 @@ export async function collectSource(companyId, sourceId, trigger = 'manual') {
 export function publicJobs(companyId, { q = '', location = '', employmentType = '', page = 1, limit = 20 } = {}) {
   const currentPage = clamp(page, 1, 10000);
   const pageSize = clamp(limit, 1, 50);
-  const params = [companyId, `-${MAX_JOB_AGE_DAYS} days`];
-  let where = `j.company_id = ? AND j.status = 'approved' AND EXISTS (
-    SELECT 1 FROM aggregator_job_sources js JOIN aggregator_sources s ON s.id = js.source_id
-    WHERE js.company_id = j.company_id AND js.job_id = j.id AND s.enabled = 1 AND s.rights_confirmed = 1
-      AND js.last_seen_at >= datetime('now', ?)
+  const freshness = `-${MAX_JOB_AGE_DAYS} days`;
+  const params = [companyId, freshness, freshness];
+  let where = `j.company_id = ? AND j.status = 'approved' AND (
+    EXISTS (
+      SELECT 1 FROM aggregator_job_sources js JOIN aggregator_sources s ON s.id = js.source_id
+      WHERE js.company_id = j.company_id AND js.job_id = j.id AND s.enabled = 1 AND s.rights_confirmed = 1
+        AND js.last_seen_at >= datetime('now', ?)
+    ) OR (j.origin = 'partner_api' AND j.rights_confirmed = 1 AND j.updated_at >= datetime('now', ?))
   )`;
   const search = String(q || '').trim().slice(0, 100);
   const place = String(location || '').trim().slice(0, 100);
@@ -647,20 +737,26 @@ export function publicJobs(companyId, { q = '', location = '', employmentType = 
   const jobs = all(
     `SELECT j.id, j.title, j.employer, j.location, j.employment_type, j.description,
             j.salary_min, j.salary_max, j.currency, j.published_at, j.updated_at,
-            (SELECT js.canonical_url FROM aggregator_job_sources js JOIN aggregator_sources s ON s.id = js.source_id
+            coalesce((SELECT js.canonical_url FROM aggregator_job_sources js JOIN aggregator_sources s ON s.id = js.source_id
              WHERE js.company_id = j.company_id AND js.job_id = j.id AND s.enabled = 1 AND s.rights_confirmed = 1
                AND js.last_seen_at >= datetime('now', ?)
-             ORDER BY js.last_seen_at DESC LIMIT 1) AS source_url,
+             ORDER BY js.last_seen_at DESC LIMIT 1), j.source_url) AS source_url,
+            j.source_name AS partner_source_name,
             (SELECT s.source_key FROM aggregator_job_sources js JOIN aggregator_sources s ON s.id = js.source_id
              WHERE js.company_id = j.company_id AND js.job_id = j.id AND s.enabled = 1 AND s.rights_confirmed = 1
                AND js.last_seen_at >= datetime('now', ?)
              ORDER BY js.last_seen_at DESC LIMIT 1) AS source_key
      FROM aggregator_jobs j WHERE ${where} ORDER BY coalesce(j.published_at, j.updated_at) DESC, j.id
      LIMIT ? OFFSET ?`,
-    `-${MAX_JOB_AGE_DAYS} days`, `-${MAX_JOB_AGE_DAYS} days`, ...params, pageSize, offset,
+    freshness, freshness, ...params, pageSize, offset,
   );
   return {
-    items: jobs.map((job) => ({ ...job, source_name: sourceName(job.source_key), source_key: undefined })),
+    items: jobs.map((job) => ({
+      ...job,
+      source_name: job.partner_source_name || sourceName(job.source_key),
+      source_key: undefined,
+      partner_source_name: undefined,
+    })),
     total,
     page: currentPage,
     limit: pageSize,
