@@ -432,3 +432,12 @@ tr.click td { transition: background .15s; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* Namizəd kartı: sürətli əlaqə düymələri */
+.contact-bar { margin: -4px 0 14px; }
+.btn.wa { background: #25d366; border-color: #25d366; color: #fff; }
+.btn.wa:hover { background: #1ebe5b; border-color: #1ebe5b; color: #fff; }
+@media (max-width: 520px) { .contact-bar .btn { flex: 1 1 auto; } }
+
+/* Reedup.com rəsmi loqo ikonu */
+img.brand-mark { background: none; border-radius: 0; object-fit: contain; }

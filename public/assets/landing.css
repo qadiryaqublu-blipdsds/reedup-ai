@@ -200,3 +200,5 @@ footer{border-top:1px solid var(--line);margin-top:clamp(56px,8vw,96px)}
 @media(max-width:900px){nav.menu{display:none}.price,.trust{grid-template-columns:minmax(0,1fr)}.calc{position:static}.bento{grid-template-columns:minmax(0,1fr)}.s4,.s2,.s3{grid-column:auto}.steps{grid-template-columns:minmax(0,1fr)}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}.facts div:nth-child(3){border-left:0}.facts div:nth-child(n+3){border-top:1px solid var(--line)}.foot{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:640px){.app{grid-template-columns:minmax(0,1fr)}.side{display:none}.li{grid-template-columns:34px minmax(0,1fr) 44px}.li .meter{display:none}.bar .link{display:none}.tg{grid-template-columns:minmax(0,1fr)}.foot{grid-template-columns:minmax(0,1fr)}.fld{grid-template-columns:minmax(0,1fr) 96px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.float{animation:none}.meter i{transition:none}.b,.btn svg{transition:none}}
+
+.logo img{width:32px;height:32px;object-fit:contain}

@@ -437,11 +437,33 @@ async function viewCandidates(openId) {
   });
 }
 
+// Azərbaycan nömrəsini beynəlxalq formata salır: 050 123 45 67 → 994501234567
+function intlPhone(raw) {
+  let d = String(raw || '').replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.length === 10 && d.startsWith('0')) d = '994' + d.slice(1);
+  else if (d.length === 9) d = '994' + d;
+  return d.length >= 11 && d.length <= 15 ? d : null;
+}
+
+// Namizədlə sürətli əlaqə: WhatsApp (hazır salamlama ilə), zəng, e-poçt
+function contactBar(c) {
+  const ph = intlPhone(c.phone);
+  const first = String(c.full_name || '').trim().split(/\s+/)[0] || '';
+  const hello = `Salam${first ? ', ' + first : ''}! ${ME?.company?.name || ''} HR komandasından yazırıq. Müraciətiniz barədə danışmaq istərdik.`.replace(/\s+/g, ' ');
+  const wa = ph ? `<a class="btn sm wa" href="https://wa.me/${ph}?text=${encodeURIComponent(hello)}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.3-.4.8-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3Z"/></svg>WhatsApp-a yaz</a>` : '';
+  const tel = ph ? `<a class="btn sm" href="tel:+${ph}">📞 Zəng et</a>` : '';
+  const mail = c.email ? `<a class="btn sm" href="mailto:${esc(c.email)}">✉ E-poçt</a>` : '';
+  if (!wa && !mail) return '';
+  return `<div class="row contact-bar">${wa}${tel}${mail}${ph ? '' : '<span class="muted small">Telefon nömrəsi yoxdur və ya səhvdir</span>'}</div>`;
+}
+
 async function candidateDetail(cid, vacancyId = null) {
   const [c, vacs] = await Promise.all([api(`candidates/${cid}`), api('vacancies')]);
   const p = c.profile || {};
   const m = modal(`
     <div class="modal-head"><div><h2>${esc(c.full_name || 'Namizəd')}</h2><span class="muted small">${esc(p.headline || '')} · ${esc(c.email || '')} · ${esc(c.phone || '')}</span></div><button class="x" data-close>×</button></div>
+    ${contactBar(c)}
     ${c.duplicate_of ? '<div class="notice">Bu namizəd bazada artıq mövcud olan profilin dublikatı ola bilər.</div>' : ''}
     <div class="grid-2">
       <div><h3>Xülasə</h3><p class="small">${esc(p.summary || '—')}</p>
