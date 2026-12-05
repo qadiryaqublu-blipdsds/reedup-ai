@@ -1,4 +1,5 @@
 // HTTP API. Bütün endpoint-lər real backend əməliyyatlarıdır; tenant izolyasiyası req.companyId ilə.
+import crypto from 'node:crypto';
 import express from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
@@ -27,11 +28,22 @@ const aiLimiter = rateLimit({ windowMs: 60 * 1000, limit: 60, standardHeaders: t
 const publicLimiter = rateLimit({ windowMs: 60 * 1000, limit: 40, standardHeaders: true, legacyHeaders: false });
 // multer latin1 ilə oxuyur; Azərbaycan hərfləri üçün düzəliş
 const fname = (f) => Buffer.from(f.originalname, 'latin1').toString('utf8');
+// Elementləri ən çox `limit` paralel iş ilə emal edir
+async function mapLimit(items, limit, fn) {
+  let next = 0;
+  const worker = async () => { while (next < items.length) { const i = next++; await fn(items[i], i); } };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+}
 
 export function buildRouter() {
   const r = express.Router();
 
   // ---------- Sağlamlıq ----------
+  // Açıq qiymət cədvəli (tanıtım səhifəsi üçün) — mənbə config.credits, gizli məlumat yoxdur
+  r.get('/pricing', (_req, res) => {
+    res.set('Cache-Control', 'public, max-age=300');
+    res.json({ credit_costs: config.credits.cost, signup_bonus: config.credits.signupBonus, credit_azn: 0.1 });
+  });
   r.get('/health', (_req, res) => res.json({ ok: true, provider: config.ai.provider, smtp: email.smtpConfigured(), time: new Date().toISOString() }));
 
   // ---------- Auth ----------
@@ -191,9 +203,17 @@ export function buildRouter() {
     if (vacancyId && !one('SELECT id FROM vacancies WHERE id = ? AND company_id = ?', vacancyId, req.companyId)) throw new HttpError(404, 'Vakansiya tapılmadı');
     if (!req.files?.length) throw new HttpError(400, 'Fayl seçilməyib (PDF, DOC, DOCX, TXT)');
     if (req.body?.consent_processing !== 'true') throw new HttpError(400, 'Namizədlərin məlumatlarının emalına razılığı təsdiqlənməlidir');
-    const results = [];
-    for (const f of req.files) {
+    // CV-lər paralel emal olunur (eyni anda CV_CONCURRENCY ədəd) — 20 CV ardıcıl ~3 dəq əvəzinə ~40-60 san.
+    // Nəticələrin sırası faylların sırası ilə eynidir.
+    const results = new Array(req.files.length);
+    const seen = new Set();
+    let stop = null; // kredit/limit bitibsə qalan fayllar başlamır
+    const work = async (f, i) => {
       const name = fname(f);
+      const hash = crypto.createHash('sha256').update(f.buffer).digest('hex');
+      if (seen.has(hash)) { results[i] = { file: name, ok: false, error: 'Bu fayl eyni yükləmədə təkrarlanır' }; return; }
+      seen.add(hash);
+      if (stop) { results[i] = { file: name, ok: false, error: stop }; return; }
       try {
         const { candidate, duplicate } = await cv.ingestCV({ companyId: req.companyId, userId: req.user.id, buffer: f.buffer, filename: name, source: req.body?.source || 'upload', consent: { processing: true, matching: req.body?.consent_matching === 'true' } });
         let score = null;
@@ -201,12 +221,13 @@ export function buildRouter() {
           ats.applyToVacancy(req.companyId, { candidateId: candidate.id, vacancyId, source: req.body?.source || 'upload', recruiterUserId: req.user.id });
           score = await cv.scoreCandidate({ companyId: req.companyId, userId: req.user.id, candidateId: candidate.id, vacancyId });
         }
-        results.push({ file: name, ok: true, candidate_id: candidate.id, full_name: candidate.full_name, duplicate, score: score?.score ?? null });
+        results[i] = { file: name, ok: true, candidate_id: candidate.id, full_name: candidate.full_name, duplicate, score: score?.score ?? null };
       } catch (e) {
-        results.push({ file: name, ok: false, error: e.message });
-        if (e.code === 'insufficient_credits' || e.code === 'monthly_limit' || e.code === 'not_configured') break;
+        results[i] = { file: name, ok: false, error: e.message };
+        if (e.code === 'insufficient_credits' || e.code === 'monthly_limit' || e.code === 'not_configured') stop = e.message;
       }
-    }
+    };
+    await mapLimit(req.files, config.ai.cvConcurrency, work);
     audit(req, 'cv.upload', 'candidate', null, { count: results.length });
     res.json({ results });
   }));

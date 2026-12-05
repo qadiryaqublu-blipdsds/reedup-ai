@@ -371,6 +371,38 @@ test('test (demo) məlumatları: yaratma, test göndərmə, silmə', async () =>
   assert.equal((await call('demo')).data.active, false);
 });
 
+test('toplu CV: paralel emal, sıra qorunur, eyni yükləmədə təkrar fayl', async () => {
+  const fd = new FormData();
+  const names = ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'];
+  names.forEach((n, i) => fd.append('files', new Blob([i === 4 ? `${CV}\nVariant 0` : `${CV}\nVariant ${i}`], { type: 'text/plain' }), n));
+  fd.append('vacancy_id', vacancyId);
+  fd.append('consent_processing', 'true');
+  const r = await call('candidates/upload', { method: 'POST', form: fd });
+  ok(r);
+  assert.deepEqual(r.data.results.map((x) => x.file), names);
+  assert.equal(r.data.results.filter((x) => x.ok).length, 4);
+  assert.match(r.data.results[4].error, /təkrarlanır/);
+});
+
+test('statik fayllar: ETag/304, gzip, açıq tanıtım səhifəsi və qiymətlər', async () => {
+  const css = await fetch(`${ROOT}assets/reedup.css`);
+  assert.equal(css.status, 200);
+  assert.equal(css.headers.get('cache-control'), 'no-cache');
+  const etag = css.headers.get('etag');
+  assert.ok(etag);
+  assert.equal((await fetch(`${ROOT}assets/reedup.css`, { headers: { 'if-none-match': etag } })).status, 304);
+  const js = await fetch(`${ROOT}assets/app.js`);
+  assert.equal(js.headers.get('content-encoding'), 'gzip');
+  assert.match(await js.text(), /function boot/); // fetch gzip-i özü açır
+  const w = await fetch(`${ROOT}welcome`);
+  assert.equal(w.status, 200);
+  assert.match(await w.text(), /assets\/landing\.js/);
+  const p = await pub('pricing');
+  ok(p);
+  assert.equal(p.data.credit_costs.cv_score, 1);
+  assert.equal(p.data.signup_bonus, 2000);
+});
+
 test('viewer P2/P3 yazma əməliyyatlarını edə bilmir', async () => {
   ok(await call('team', { method: 'POST', body: { name: 'Baxan', email: 'viewer@p2.az', password: 'sifre12345', role: 'viewer' } }), 201);
   ok(await call('auth/logout', { method: 'POST' }));

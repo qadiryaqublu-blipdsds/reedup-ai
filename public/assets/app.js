@@ -86,13 +86,12 @@ function renderAuth(mode = 'login') {
   <div class="auth">
     <div>
       <span class="kicker"><i></i>Reedup AI</span>
-      <h1>İşə qəbulu <span class="grad">saatlara</span>, qərarı <span class="grad">sübutlara</span> əsaslandırın.</h1>
-      <p class="lead">CV analizi, namizəd uyğunlaşdırması, AI müsahibə, HR assistent və işə qəbul analitikası — bir paneldə, Reedup ATS ilə inteqrasiyada.</p>
+      <h1>İşə qəbul üçün süni intellekt köməkçiniz</h1>
+      <p class="lead">CV analizi, AI müsahibə, psixometrik testlər, onboarding və performans — bir paneldə, Reedup ATS ilə inteqrasiyada. AI tövsiyə edir, qərarı siz verirsiniz.</p>
       <div class="feat">
-        <div><span>📄</span>AI CV Scoring</div><div><span>🎯</span>Candidate Matching</div>
-        <div><span>💬</span>AI Text Interview</div><div><span>🧭</span>HR Assistant</div>
-        <div><span>✍️</span>Vakansiya generatoru</div><div><span>📊</span>Recruitment Analytics</div>
+        ${['CV analizi və sıralama', 'Namizəd uyğunlaşdırma', 'Yazılı, səsli, video müsahibə', 'Psixometrik testlər', 'HR Assistant', 'Onboarding və performans'].map((t) => `<div><span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>${t}</div>`).join('')}
       </div>
+      <a class="more-link" href="welcome">Platforma haqqında ətraflı →</a>
     </div>
     <div class="card">
       <div class="seg" style="margin-bottom:6px"><button type="button" data-m="login" class="${mode === 'login' ? 'on' : ''}">Daxil ol</button><button type="button" data-m="register" class="${mode === 'register' ? 'on' : ''}">Şirkət qeydiyyatı</button></div>
@@ -130,7 +129,8 @@ async function route() {
 window.addEventListener('hashchange', route);
 
 async function boot() {
-  try { ME = await api('me'); } catch { ME = null; return renderAuth(); }
+  try { ME = await api('me'); } catch { ME = null; return renderAuth(location.hash === '#register' ? 'register' : 'login'); }
+  if (location.hash === '#register') history.replaceState(null, '', '#/');
   $('#topbar').classList.remove('hidden');
   $('#user-name').textContent = `${ME.user.name} · ${ME.company.name}`;
   $('#credits').textContent = `${ME.company.credits} kredit`;
@@ -360,9 +360,42 @@ async function viewCandidates() {
     if (!input.files.length) return toast('Fayl seçin', true);
     const fd = new FormData(e.target);
     fd.set('source', source);
+    const files = [...input.files];
+    // Fayllar 4-lük qruplarla göndərilir: hər sorğu qısa olur (server vaxt limitinə düşmür) və irəliləyiş görünür
+    const BATCH = 4;
     busy(e.submitter, async () => {
-      const { results } = await api('candidates/upload', { method: 'POST', form: fd });
-      $('#up-result').innerHTML = `<h2><span class="ic">✓</span>Nəticələr</h2><div class="stack">${results.map((r) => `
+      const results = [];
+      const t0 = Date.now();
+      const draw = () => {
+        const done = results.length;
+        const pct = Math.round((done / files.length) * 100);
+        const left = done ? Math.round(((Date.now() - t0) / done) * (files.length - done) / 1000) : null;
+        $('#up-result').innerHTML = `<h2><span class="ic">⏳</span>Emal olunur</h2>
+          <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${files.length}" aria-valuenow="${done}">
+            <div class="ptop"><span>CV oxunur və qiymətləndirilir</span><b>${done} / ${files.length}</b></div>
+            <div class="pbar"><i style="width:${pct}%"></i></div>
+            <div class="muted small">${left != null && done < files.length ? `Təxminən ${left} san qalıb` : 'Başlayır…'}</div>
+          </div>`;
+      };
+      draw();
+      for (let i = 0; i < files.length; i += BATCH) {
+        const part = new FormData();
+        for (const [k, v] of fd.entries()) if (k !== 'files') part.append(k, v);
+        files.slice(i, i + BATCH).forEach((f) => part.append('files', f, f.name));
+        try {
+          const r = await api('candidates/upload', { method: 'POST', form: part });
+          results.push(...r.results);
+          // Kredit/limit bitibsə qalan qrupları göndərmirik
+          if (r.results.some((x) => !x.ok && /kredit|limit|konfiqurasiya/i.test(x.error || ''))) {
+            files.slice(i + BATCH).forEach((f) => results.push({ file: f.name, ok: false, error: 'Göndərilmədi: kredit və ya limit bitib' }));
+            break;
+          }
+        } catch (err) {
+          files.slice(i, i + BATCH).forEach((f) => results.push({ file: f.name, ok: false, error: err.message }));
+        }
+        draw();
+      }
+      $('#up-result').innerHTML = `<h2><span class="ic">✓</span>Nəticələr <span class="badge g">${results.filter((r) => r.ok).length}/${results.length}</span></h2><div class="stack">${results.map((r) => `
         <div class="list-item">${r.ok ? ring(r.score, 'sm') : ''}<div style="flex:1"><b>${esc(r.full_name || r.file)}</b><br><span class="muted small">${esc(r.file)}</span>
         ${r.duplicate ? `<br><span class="badge y">${r.duplicate.type === 'same_file' ? 'Eyni fayl artıq bazadadır' : 'Eyni şəxs (e-poçt/telefon) artıq bazadadır'}</span>` : ''}
         ${r.ok ? '' : `<br><span class="badge r">${esc(r.error)}</span>`}</div>${r.ok ? `<button class="btn sm" data-open="${esc(r.candidate_id)}">Bax</button>` : ''}</div>`).join('')}</div>${disclaimer()}`;

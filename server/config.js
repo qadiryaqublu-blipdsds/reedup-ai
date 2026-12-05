@@ -59,6 +59,8 @@ export const config = {
     timeoutMs: num('AI_TIMEOUT_MS', 60000),
     // "smart" model bu müddətdə cavab verməsə sürətli modelə keçilir
     smartTimeoutMs: num('AI_SMART_TIMEOUT_MS', 25000),
+    // Toplu CV yükləməsində eyni anda emal olunan CV sayı (Gemini limitlərinə görə 3-4 optimal)
+    cvConcurrency: num('CV_CONCURRENCY', 4),
     // 1M token üçün USD qiymətləri (xərc izləmə üçün). .env ilə dəyişdirilə bilər.
     pricing: {
       'claude-opus-5-5': [4, 20],
