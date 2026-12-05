@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reedup AI — İşə qəbul avtomatlaşdırması</title>
+  <meta name="robots" content="noindex">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Onest:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500&display=swap">
+  <link rel="stylesheet" href="assets/reedup.css">
+</head>
+<body>
+  <header class="topbar hidden" id="topbar">
+    <a class="brand" href="#/"><span class="brand-mark">r</span>reedup <small>AI</small></a>
+    <nav class="nav" id="nav" aria-label="AI modulları">
+      <a href="#/">İcmal</a>
+      <a href="#/vacancies">Vakansiyalar</a>
+      <a href="#/candidates">CV analizi</a>
+      <a href="#/matching">Uyğunlaşdırma</a>
+      <a href="#/interviews">AI müsahibə</a>
+      <a href="#/assistant">HR Assistant</a>
+      <a href="#/analytics">Analitika</a>
+      <a href="#/settings">Parametrlər</a>
+    </nav>
+    <div class="top-right">
+      <span class="credit-pill" id="credits" title="AI kredit balansı">— kredit</span>
+      <span class="user-pill" id="user-name"></span>
+      <button class="btn sm" id="logout" type="button">Çıxış</button>
+    </div>
+  </header>
+  <main id="view" class="wrap" aria-live="polite"></main>
+  <div id="toast"></div>
+  <script type="module" src="assets/app.js"></script>
+</body>
+</html>

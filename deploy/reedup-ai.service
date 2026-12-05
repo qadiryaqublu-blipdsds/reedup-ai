@@ -1,0 +1,20 @@
+# Docker istifadə etmədən (systemd ilə) işə salmaq üçün.
+# sudo cp deploy/reedup-ai.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now reedup-ai
+[Unit]
+Description=Reedup AI (Recruitment & HR Automation)
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/opt/reedup-ai
+EnvironmentFile=/opt/reedup-ai/.env
+ExecStart=/usr/bin/node server/index.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=full
+ReadWritePaths=/opt/reedup-ai/data
+
+[Install]
+WantedBy=multi-user.target

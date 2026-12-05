@@ -1,0 +1,104 @@
+// Mərkəzi konfiqurasiya. Bütün gizli açarlar yalnız serverdə (.env / mühit dəyişənləri) saxlanılır.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const ROOT = path.resolve(here, '..');
+
+// Sadə .env oxuyucu (asılılıq olmadan). Mühitdə artıq olan dəyərlər üstündür.
+function loadEnv(file) {
+  if (!fs.existsSync(file)) return;
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
+    if (!m || line.trim().startsWith('#')) continue;
+    let v = m[2];
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+    if (process.env[m[1]] === undefined) process.env[m[1]] = v;
+  }
+}
+loadEnv(path.join(ROOT, '.env'));
+
+const env = (k, d) => (process.env[k] === undefined || process.env[k] === '' ? d : process.env[k]);
+const num = (k, d) => Number(env(k, d));
+
+export const config = {
+  env: env('NODE_ENV', 'development'),
+  port: num('PORT', 8080),
+  // Saytda hansı yol altında işləyir (məs. /ai). Nginx bu yolu konteynerə ötürür.
+  basePath: (env('BASE_PATH', '') || '').replace(/\/$/, ''),
+  publicUrl: env('PUBLIC_URL', 'http://localhost:8080'),
+  dataDir: path.resolve(ROOT, env('DATA_DIR', './data')),
+  jwtSecret: env('JWT_SECRET', ''),
+  allowRegistration: env('ALLOW_REGISTRATION', 'true') === 'true',
+  maxUploadMb: num('MAX_UPLOAD_MB', 10),
+
+  ai: {
+    // claude | gemini | openai  (mock yalnız avtomatik testlər üçündür, production-da qadağandır)
+    provider: env('AI_PROVIDER', 'claude'),
+    // İki səviyyə: "smart" mürəkkəb təhlil üçün, "fast" sadə və ucuz əməliyyatlar üçün.
+    models: {
+      claude: { smart: env('CLAUDE_MODEL_SMART', 'claude-opus-5-5'), fast: env('CLAUDE_MODEL_FAST', 'claude-haiku-5-5') },
+      gemini: { smart: env('GEMINI_MODEL_SMART', 'gemini-2.5-pro'), fast: env('GEMINI_MODEL_FAST', 'gemini-2.5-flash') },
+      openai: { smart: env('OPENAI_MODEL_SMART', 'gpt-4.1'), fast: env('OPENAI_MODEL_FAST', 'gpt-4.1-mini') },
+      mock: { smart: 'mock-smart', fast: 'mock-fast' },
+    },
+    keys: {
+      claude: env('ANTHROPIC_API_KEY', ''),
+      gemini: env('GEMINI_API_KEY', ''),
+      openai: env('OPENAI_API_KEY', ''),
+    },
+    claudeFallbacks: env('CLAUDE_FALLBACKS', 'default'), // "off" ilə söndürülür
+    maxRetries: num('AI_MAX_RETRIES', 2),
+    timeoutMs: num('AI_TIMEOUT_MS', 120000),
+    // 1M token üçün USD qiymətləri (xərc izləmə üçün). .env ilə dəyişdirilə bilər.
+    pricing: {
+      'claude-opus-5-5': [4, 20],
+      'claude-haiku-5-5': [0.1, 0.5],
+      'claude-sonnet-5-5': [2, 10],
+      'gemini-2.5-pro': [1.25, 10],
+      'gemini-2.5-flash': [0.3, 2.5],
+      'gpt-4.1': [2, 8],
+      'gpt-4.1-mini': [0.4, 1.6],
+    },
+  },
+
+  // Hər AI xidmətinin kredit qiyməti (1 kredit = 0.10 AZN ilkin təklif). Sənəddəki qiymət cədvəlinə uyğundur.
+  credits: {
+    signupBonus: num('CREDITS_SIGNUP_BONUS', 200),
+    cost: {
+      cv_score: 1,          // 100 CV = 10 AZN
+      cv_parse: 0,
+      matching: 2,
+      jd_generate: 2,
+      questions_generate: 2,
+      interview_report: 5,  // 50 text interview = 25 AZN
+      assistant: 1,
+      analytics_insight: 3,
+      email_draft: 1,
+    },
+  },
+
+  smtp: {
+    host: env('SMTP_HOST', ''),
+    port: num('SMTP_PORT', 587),
+    user: env('SMTP_USER', ''),
+    pass: env('SMTP_PASS', ''),
+    from: env('SMTP_FROM', 'Reedup <no-reply@reedup.az>'),
+  },
+
+  webhookUrl: env('OUTBOUND_WEBHOOK_URL', ''),
+  webhookSecret: env('OUTBOUND_WEBHOOK_SECRET', ''),
+};
+
+export function assertProductionConfig() {
+  if (config.env !== 'production') return;
+  const errs = [];
+  if (!config.jwtSecret || config.jwtSecret.length < 32) errs.push('JWT_SECRET ən az 32 simvol olmalıdır');
+  if (config.ai.provider === 'mock') errs.push('AI_PROVIDER=mock production-da istifadə edilə bilməz');
+  if (config.ai.provider !== 'mock' && !config.ai.keys[config.ai.provider]) errs.push(`${config.ai.provider} üçün API açarı təyin edilməyib`);
+  if (errs.length) {
+    console.error('Konfiqurasiya xətası:\n - ' + errs.join('\n - '));
+    process.exit(1);
+  }
+}

@@ -1,0 +1,15 @@
+services:
+  reedup-ai:
+    build: .
+    container_name: reedup-ai
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - DATA_DIR=/app/data
+    ports:
+      - "127.0.0.1:8080:8080"   # yalnız nginx üçün açıq
+    volumes:
+      - reedup-ai-data:/app/data
+
+volumes:
+  reedup-ai-data:

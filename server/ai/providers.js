@@ -1,0 +1,165 @@
+// AI provayder adapterləri. Hər biri eyni interfeysi verir:
+//   generate({ model, tier, system, prompt, schema, maxTokens }) -> { text, data, usage: { input, output }, model }
+// Yeni provayder əlavə etmək üçün bu faylda bir adapter yazmaq kifayətdir — modullar dəyişmir.
+import { config } from '../config.js';
+
+export class AIError extends Error {
+  constructor(message, { retryable = false, status = 502, code = 'ai_error' } = {}) {
+    super(message);
+    this.retryable = retryable;
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const isRetryableStatus = (s) => s === 408 || s === 409 || s === 429 || (s >= 500 && s < 600);
+
+function parseJSON(text) {
+  const cleaned = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    throw new AIError('AI cavabı etibarlı JSON deyil', { retryable: true, code: 'invalid_json' });
+  }
+}
+
+// ---------------- Claude (Anthropic) ----------------
+let anthropicClient;
+async function claude({ model, tier, system, prompt, schema, maxTokens }) {
+  const { default: Anthropic } = await import('@anthropic-ai/sdk');
+  anthropicClient ??= new Anthropic({ apiKey: config.ai.keys.claude, maxRetries: 0, timeout: config.ai.timeoutMs });
+  const params = {
+    model,
+    max_tokens: maxTokens,
+    system,
+    messages: [{ role: 'user', content: prompt }],
+    output_config: {
+      effort: tier === 'smart' ? 'medium' : 'low',
+      ...(schema ? { format: { type: 'json_schema', schema } } : {}),
+    },
+  };
+  // Opus 5.5 / Sonnet 5.5 üçün server tərəfli fallback (təhlükəsizlik klassifikatoru imtina edərsə).
+  const useFallback = config.ai.claudeFallbacks !== 'off' && /claude-(opus|sonnet)-5-5/.test(model);
+  let res;
+  try {
+    res = useFallback
+      ? await anthropicClient.beta.messages.create({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' })
+      : await anthropicClient.messages.create(params);
+  } catch (e) {
+    if (e instanceof Anthropic.APIError) {
+      throw new AIError(`Claude API xətası (${e.status ?? 'şəbəkə'}): ${e.message}`, {
+        retryable: e.status === undefined || isRetryableStatus(e.status),
+        status: e.status === 429 ? 429 : 502,
+      });
+    }
+    throw e;
+  }
+  if (res.stop_reason === 'refusal') {
+    throw new AIError('AI bu sorğunu emal etməkdən imtina etdi', { code: 'refusal', status: 422 });
+  }
+  if (res.stop_reason === 'max_tokens') {
+    throw new AIError('AI cavabı token limitinə görə kəsildi', { retryable: false, code: 'max_tokens' });
+  }
+  const text = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  return {
+    text,
+    data: schema ? parseJSON(text) : null,
+    usage: { input: res.usage?.input_tokens ?? 0, output: res.usage?.output_tokens ?? 0 },
+    model: res.model || model,
+  };
+}
+
+// ---------------- Gemini (Google) ----------------
+let geminiClient;
+async function gemini({ model, system, prompt, schema, maxTokens }) {
+  const { GoogleGenAI } = await import('@google/genai');
+  geminiClient ??= new GoogleGenAI({ apiKey: config.ai.keys.gemini });
+  let res;
+  try {
+    res = await geminiClient.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        systemInstruction: system,
+        maxOutputTokens: maxTokens,
+        // responseJsonSchema standart JSON Schema qəbul edir (köhnə responseSchema OpenAPI alt-dəsti əvəzinə).
+        ...(schema ? { responseMimeType: 'application/json', responseJsonSchema: schema } : {}),
+      },
+    });
+  } catch (e) {
+    const status = Number(e?.status ?? e?.code) || undefined;
+    throw new AIError(`Gemini API xətası (${status ?? 'şəbəkə'}): ${e.message}`, {
+      retryable: status === undefined || isRetryableStatus(status),
+      status: status === 429 ? 429 : 502,
+    });
+  }
+  const text = res.text ?? '';
+  if (!text) throw new AIError('Gemini boş cavab qaytardı (ola bilsin təhlükəsizlik filtri)', { code: 'empty', retryable: true });
+  return {
+    text,
+    data: schema ? parseJSON(text) : null,
+    usage: { input: res.usageMetadata?.promptTokenCount ?? 0, output: res.usageMetadata?.candidatesTokenCount ?? 0 },
+    model,
+  };
+}
+
+// ---------------- OpenAI ----------------
+let openaiClient;
+async function openai({ model, system, prompt, schema, maxTokens }) {
+  const { default: OpenAI } = await import('openai');
+  openaiClient ??= new OpenAI({ apiKey: config.ai.keys.openai, maxRetries: 0, timeout: config.ai.timeoutMs });
+  let res;
+  try {
+    res = await openaiClient.chat.completions.create({
+      model,
+      max_completion_tokens: maxTokens,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+      ...(schema ? { response_format: { type: 'json_schema', json_schema: { name: 'result', strict: true, schema } } } : {}),
+    });
+  } catch (e) {
+    throw new AIError(`OpenAI API xətası (${e.status ?? 'şəbəkə'}): ${e.message}`, {
+      retryable: e.status === undefined || isRetryableStatus(e.status),
+      status: e.status === 429 ? 429 : 502,
+    });
+  }
+  const choice = res.choices?.[0];
+  if (choice?.message?.refusal) throw new AIError('AI bu sorğunu emal etməkdən imtina etdi', { code: 'refusal', status: 422 });
+  const text = choice?.message?.content ?? '';
+  return {
+    text,
+    data: schema ? parseJSON(text) : null,
+    usage: { input: res.usage?.prompt_tokens ?? 0, output: res.usage?.completion_tokens ?? 0 },
+    model: res.model || model,
+  };
+}
+
+// ---------------- Mock (yalnız avtomatik testlər) ----------------
+// Sxemə uyğun deterministik cavab qurur. config.assertProductionConfig production-da bunu bloklayır.
+function mockValue(s, key = '') {
+  if (s.anyOf) return mockValue(s.anyOf.find((x) => x.type !== 'null'), key);
+  switch (s.type) {
+    case 'string': return s.enum ? s.enum[0] : `test ${key}`.trim();
+    case 'number': return /score|overall|percent|match/i.test(key) ? 72 : 3;
+    case 'integer': return /score|overall|percent|match/i.test(key) ? 72 : 3;
+    case 'boolean': return false;
+    case 'array': return [mockValue(s.items, key), mockValue(s.items, key)];
+    case 'object': return Object.fromEntries(Object.entries(s.properties).map(([k, v]) => [k, mockValue(v, k)]));
+    default: return null;
+  }
+}
+async function mock({ model, schema, prompt }) {
+  const data = schema ? mockValue(schema) : null;
+  const text = schema ? JSON.stringify(data) : `Test cavabı: ${String(prompt).slice(0, 60)}`;
+  return { text, data, usage: { input: Math.ceil(String(prompt).length / 4), output: Math.ceil(text.length / 4) }, model };
+}
+
+export const providers = { claude, gemini, openai, mock };
+
+export function resolveProvider() {
+  const name = config.ai.provider;
+  if (!providers[name]) throw new AIError(`Naməlum AI provayderi: ${name}`, { status: 500 });
+  if (name !== 'mock' && !config.ai.keys[name]) {
+    throw new AIError(`${name} API açarı serverdə təyin edilməyib (.env)`, { status: 503, code: 'not_configured' });
+  }
+  return { name, fn: providers[name], models: config.ai.models[name] };
+}
