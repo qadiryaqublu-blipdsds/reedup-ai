@@ -117,8 +117,14 @@ test('source configuration requires permission and the selected source host', ()
     );
   }
   const catalog = aggregator.listSourceCatalog();
-  assert.deepEqual(catalog.filter((s) => s.restricted).map((s) => s.key).sort(), ['boss_az', 'hellojob_az']);
+  assert.deepEqual(catalog.filter((s) => s.restricted).map((s) => s.key).sort(), ['boss_az', 'busy_az', 'ejob_az', 'hellojob_az']);
   assert.equal(catalog.find((s) => s.key === 'jobsearch_az').restricted, false);
+  // İşləməyən saytlar formda göstərilmir və əlavə olunmur
+  assert.ok(!catalog.some((s) => ['job_az', 'rabota_az', 'offer_az'].includes(s.key)));
+  assert.throws(
+    () => aggregator.saveSource('co_agg_test', null, sourceInput({ source_key: 'job_az', feed_url: 'https://job.az/rss.xml', terms_url: 'https://job.az/terms' })),
+    { status: 400, code: 'source_unavailable' },
+  );
   const source = aggregator.saveSource('co_agg_test', null, sourceInput());
   assert.equal(source.source_key, 'boss_az');
   assert.equal(source.enabled, false);

@@ -10,15 +10,23 @@ const MAX_JOB_AGE_DAYS = 30;
 const REQUEST_TIMEOUT_MS = 12000;
 const USER_AGENT = 'ReedupAggregator/1.0';
 
-// restricted: saytın istifadə şərtləri avtomatik toplamanı qadağan edir (2026-12-06 yoxlanıb, bax server/crawler/sources).
-// Belə mənbə yalnız "Yazılı tərəfdaşlıq/icazə" əsası ilə qoşula və yoxlanıla bilər.
+// Qaydalar 2026-12-06 yoxlanıb.
+// restricted: sayt avtomatik toplamanı qadağan edir və ya ona qarşı qorunur; yalnız "Yazılı tərəfdaşlıq/icazə" ilə qoşulur.
+// unavailable: sayt işləmir (domen yoxdur / SSL xətası) — formda göstərilmir, yeni mənbə kimi əlavə olunmur;
+// köhnə qeydlərin adı görünsün deyə kataloqda qalır.
 export const SOURCE_CATALOG = Object.freeze([
   { key: 'jobsearch_az', name: 'Jobsearch.az', host: 'jobsearch.az', website: 'https://jobsearch.az/' },
-  { key: 'job_az', name: 'Job.az', host: 'job.az', website: 'https://job.az/' },
-  { key: 'rabota_az', name: 'Rabota.az', host: 'rabota.az', website: 'https://rabota.az/' },
-  { key: 'offer_az', name: 'Offer.az', host: 'offer.az', website: 'https://offer.az/' },
-  { key: 'ejob_az', name: 'eJob.az', host: 'ejob.az', website: 'https://ejob.az/' },
-  { key: 'busy_az', name: 'Busy.az', host: 'busy.az', website: 'https://busy.az/' },
+  { key: 'job_az', name: 'Job.az', host: 'job.az', website: 'https://job.az/', unavailable: true },
+  { key: 'rabota_az', name: 'Rabota.az', host: 'rabota.az', website: 'https://rabota.az/', unavailable: true },
+  { key: 'offer_az', name: 'Offer.az', host: 'offer.az', website: 'https://offer.az/', unavailable: true },
+  {
+    key: 'ejob_az', name: 'eJob.az', host: 'ejob.az', website: 'https://ejob.az/', restricted: true,
+    termsUrl: 'https://ejob.az/privacy/', restrictionNote: 'Məxfilik siyasəti §6 avtomatik məlumat yığımına (parsing) qarşı texniki tədbirlər görüldüyünü bildirir; rəsmi RSS/API yoxdur',
+  },
+  {
+    key: 'busy_az', name: 'Busy.az', host: 'busy.az', website: 'https://busy.az/', restricted: true,
+    termsUrl: 'https://busy.az/terms-and-conditions', restrictionNote: 'Qaydalar §4.2(b) bot və skreypinqlə toplamanı, §9.1 yazılı icazəsiz təkrar dərci qadağan edir',
+  },
   {
     key: 'boss_az', name: 'Boss.az', host: 'boss.az', website: 'https://boss.az/', restricted: true,
     termsUrl: 'https://boss.az/pages/terms-conditions', restrictionNote: 'İstifadə şərtləri §8.3 avtomatik proqramlarla girişi qadağan edir',
@@ -105,6 +113,7 @@ function normalizeFieldMap(value) {
 function validateSourceInput(input = {}) {
   const source = catalogEntry(String(input.source_key || ''));
   if (!source) fail(400, 'Mənbə siyahıdan seçilməlidir');
+  if (source.unavailable) fail(400, `${source.name} hazırda işləmir (sayt açılmır) — başqa mənbə seçin`, 'source_unavailable');
   const feedFormat = String(input.feed_format || '');
   if (!['rss', 'atom', 'json'].includes(feedFormat)) fail(400, 'Axın formatı RSS, Atom və ya JSON olmalıdır');
   const feedUrl = safeUrl(input.feed_url, source.key);
@@ -140,7 +149,7 @@ function validateSourceInput(input = {}) {
 }
 
 export function listSourceCatalog() {
-  return SOURCE_CATALOG.map(({ key, name, website, restricted = false, restrictionNote = null, termsUrl = null }) => (
+  return SOURCE_CATALOG.filter((s) => !s.unavailable).map(({ key, name, website, restricted = false, restrictionNote = null, termsUrl = null }) => (
     { key, name, website, restricted, restriction_note: restrictionNote, terms_url: termsUrl }));
 }
 
