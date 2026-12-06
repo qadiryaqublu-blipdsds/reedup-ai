@@ -265,4 +265,11 @@ export function startCrawlerScheduler() {
   timer = setInterval(tick, 10 * 60 * 1000);
   timer.unref?.();
   setTimeout(tick, 60 * 1000).unref?.();
+  // Açılışda artıq toplanmış vakansiyaları aqreqatora ötür (məs. CRAWLER_COMPANY_ID sonradan təyin edilibsə).
+  // Şəbəkə sorğusu yoxdur — yalnız bazadan bazaya.
+  setTimeout(async () => {
+    const r = await publishNow();
+    if (r && !r.skipped) console.log('[crawler] aqreqatora ötürüldü', JSON.stringify(r));
+    else if (r?.skipped) console.log('[crawler] aqreqatora ötürülmədi:', r.skipped);
+  }, 20 * 1000).unref?.();
 }
