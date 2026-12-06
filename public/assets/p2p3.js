@@ -697,7 +697,105 @@ export async function candidateP2(el, c, vacs, getVac) {
   $$('[data-offer]', el).forEach((inp) => inp.addEventListener('change', async () => { try { await api(`applications/${inp.dataset.offer}/offer`, { method: 'PUT', body: { amount: inp.value, currency: 'AZN' } }); toast('Təklif məbləği saxlanıldı'); } catch (err) { toast(err.message, true); } }));
 }
 
+
+// =====================================================================
+// Məzuniyyət: qalıqlar, qeydlər, işçi sorğuları, işçinin şəxsi linki
+// =====================================================================
+const LEAVE_ST = { pending: 'gözləyir', approved: 'təsdiqlənib', rejected: 'rədd edilib', cancelled: 'ləğv edilib' };
+const leaveStatus = (s) => `<span class="badge ${s === 'approved' ? 'g' : s === 'pending' ? 'y' : 'r'}">${esc(LEAVE_ST[s] || s)}</span>`;
+const lvDays = (n) => `${Number(n ?? 0).toLocaleString('az-AZ', { maximumFractionDigits: 1 })} gün`;
+const remainBadge = (n) => `<span class="badge ${n < 0 ? 'r' : n < 5 ? 'y' : 'g'}" style="font-size:14px">${lvDays(n)}</span>`;
+const spanDays = (a, b) => (a && b && b >= a ? Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000) + 1 : '');
+
+async function viewLeave() {
+  const d = await api('leave');
+  const t = d.totals;
+  const typeOpts = (sel) => Object.entries(d.types).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(v)}</option>`).join('');
+  const now = (e) => (e.on_leave ? `<span class="badge b">məzuniyyətdə · ${fmtDate(e.on_leave.end_date)}-dək</span>` : e.next ? `<span class="small muted">növbəti: ${fmtDate(e.next.start_date)}</span>` : '<span class="small muted">—</span>');
+  $('#view').innerHTML = `
+  ${hero('🌴', 'İşçilər', 'Məzuniyyət <span class="grad">qalıqları</span>', `${d.year}-ci il üzrə hər işçinin hüququ, istifadə etdiyi və qalan günləri. İşçi öz qalığını şəxsi linklə görür və sorğu göndərir.`, canEdit() ? '<button class="btn pri" type="button" id="lv-add">+ Məzuniyyət qeyd et</button>' : '')}
+  <div class="grid-4">
+    <div class="kpi"><small>Aktiv işçi</small><b>${t.employees}</b><span>standart: ${lvDays(d.default_days)}/il</span></div>
+    <div class="kpi"><small>Hazırda məzuniyyətdə</small><b>${t.on_leave}</b><span>işçi</span></div>
+    <div class="kpi"><small>Cəmi qalıq</small><b>${lvDays(t.remaining)}</b><span>bu il istifadə: ${lvDays(t.used)}</span></div>
+    <div class="kpi"><small>Gözləyən sorğu</small><b>${t.pending}</b><span>işçilərdən</span></div>
+  </div>
+  ${d.pending.length ? `<section class="card" style="margin-top:20px"><h2><span class="ic">📨</span>İşçi sorğuları</h2><div class="table-wrap"><table><thead><tr><th>İşçi</th><th>Növ</th><th>Tarix</th><th>Gün</th><th>Qalığı</th><th>Qeyd</th><th></th></tr></thead><tbody>
+    ${d.pending.map((r) => `<tr><td><b>${esc(r.full_name)}</b><br><span class="small muted">${esc(r.position || '')}</span></td><td>${esc(d.types[r.type])}</td><td style="white-space:nowrap">${fmtDate(r.start_date)} – ${fmtDate(r.end_date)}</td><td>${lvDays(r.days)}</td><td>${r.balance ? remainBadge(r.balance.remaining) : '—'}</td><td class="small">${esc(r.note || '—')}</td><td>${canEdit() ? `<span class="row"><button class="btn sm pri" type="button" data-lv-decide="${esc(r.id)}" data-status="approved">Təsdiqlə</button><button class="btn sm danger" type="button" data-lv-decide="${esc(r.id)}" data-status="rejected">Rədd et</button></span>` : ''}</td></tr>`).join('')}
+  </tbody></table></div></section>` : ''}
+  <section class="card" style="margin-top:20px">
+    <div class="row between" style="flex-wrap:wrap;gap:10px"><h2 style="margin:0"><span class="ic">📊</span>Qalıqlar — ${d.year}</h2>
+      <span class="row" style="flex-wrap:wrap"><input id="lv-q" type="text" placeholder="İşçi axtar…" style="max-width:220px">${getME()?.user?.role === 'owner' ? `<label class="small row" style="gap:6px">Standart illik gün <input id="lv-def" type="number" min="0" max="365" step="1" value="${esc(d.default_days)}" style="width:80px"></label>` : ''}</span></div>
+    ${d.employees.length ? `<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>İşçi</th><th>İllik hüquq</th><th>Əvvəlki illərdən</th><th>Bu ilin hüququ</th><th>İstifadə</th><th>Gözləyir</th><th>Qalıq</th><th>Vəziyyət</th><th></th></tr></thead><tbody>
+      ${d.employees.map((e) => `<tr data-lv-row="${esc((e.full_name + ' ' + (e.position || '') + ' ' + (e.department || '')).toLowerCase())}"><td><b>${esc(e.full_name)}</b><br><span class="small muted">${esc(e.position || '')}${e.department ? ` · ${esc(e.department)}` : ''}</span></td>
+        <td>${lvDays(e.balance.per_year)}${e.balance.per_year_custom ? ' <span class="badge" title="Bu işçi üçün ayrıca təyin olunub">fərdi</span>' : ''}</td><td>${lvDays(e.balance.carryover)}</td><td>${lvDays(e.balance.entitled)}</td><td>${lvDays(e.balance.used)}</td><td>${e.balance.pending ? lvDays(e.balance.pending) : '—'}</td><td>${remainBadge(e.balance.remaining)}</td><td>${now(e)}</td>
+        <td>${canEdit() ? `<span class="row" style="flex-wrap:nowrap;white-space:nowrap"><button class="btn sm" type="button" data-lv-rec="${esc(e.id)}">Qeyd et</button><button class="btn sm" type="button" data-lv-set="${esc(e.id)}">Ayarlar</button><button class="btn sm ${e.link_active ? '' : 'pri'}" type="button" data-lv-link="${esc(e.id)}">${e.link_active ? 'Link ✓' : 'İşçi linki'}</button></span>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="small muted" style="margin-top:10px">Qalıq = əvvəlki illərdən qalan + bu ilin hüququ − bu il istifadə olunan əmək məzuniyyəti. İşə bu il başlayanlar üçün hüquq aylara görə hesablanır. Sistemə hələ daxil edilməmiş keçmiş məzuniyyətlər varsa, "Ayarlar"da həmin ilin əvvəlinə qalığı yazın.</p>` : emptyBox('Aktiv işçi yoxdur', '"İşçilər və onboarding" bölməsindən işçi əlavə edin.')}
+  </section>
+  <section class="card" style="margin-top:20px"><h2><span class="ic">🗂️</span>Məzuniyyət tarixçəsi</h2>
+    ${d.records.length ? `<div class="table-wrap"><table><thead><tr><th>İşçi</th><th>Növ</th><th>Tarix</th><th>Gün</th><th>Status</th><th>Mənbə</th><th></th></tr></thead><tbody>
+      ${d.records.map((r) => `<tr><td><b>${esc(r.full_name)}</b></td><td>${esc(d.types[r.type])}${r.note ? `<br><span class="small muted">${esc(r.note)}</span>` : ''}</td><td style="white-space:nowrap">${fmtDate(r.start_date)} – ${fmtDate(r.end_date)}</td><td>${lvDays(r.days)}</td><td>${leaveStatus(r.status)}${r.decision_note ? `<br><span class="small muted">${esc(r.decision_note)}</span>` : ''}</td><td class="small">${r.source === 'employee' ? 'işçi sorğusu' : 'HR'}</td>
+        <td>${canEdit() ? `<span class="row">${r.status === 'approved' ? `<button class="btn sm" type="button" data-lv-decide="${esc(r.id)}" data-status="cancelled">Ləğv et</button>` : ''}<button class="btn sm danger" type="button" data-lv-del="${esc(r.id)}">Sil</button></span>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>` : emptyBox('Hələ qeyd yoxdur', '"Məzuniyyət qeyd et" ilə əlavə edin və ya işçilərə link göndərin ki, sorğu göndərsinlər.')}
+  </section>`;
+
+  $('#lv-q')?.addEventListener('input', (e) => { const q = e.target.value.trim().toLowerCase(); $$('[data-lv-row]').forEach((tr) => { tr.style.display = !q || tr.dataset.lvRow.includes(q) ? '' : 'none'; }); });
+  $('#lv-def')?.addEventListener('change', async (e) => { try { await api('leave/settings', { method: 'PUT', body: { default_days: e.target.value } }); toast('Standart illik gün sayı saxlanıldı'); route(); } catch (err) { toast(err.message, true); } });
+
+  const recordForm = (empId) => {
+    const m = modal(`<h2>Məzuniyyət qeyd et</h2><form id="lv-f" class="stack" style="gap:6px">
+      <label class="f">İşçi</label><select name="employee_id" required>${opts(d.employees, empId, (x) => `${x.full_name} — qalıq ${x.balance.remaining} gün`)}</select>
+      <label class="f">Növ</label><select name="type">${typeOpts('annual')}</select>
+      <div class="grid-2"><div><label class="f">Başlama</label><input type="date" name="start_date" required></div><div><label class="f">Bitmə (daxil)</label><input type="date" name="end_date" required></div></div>
+      <label class="f">Gün sayı <span class="small muted">(təqvim günü avtomatik hesablanır; bayram günlərini çıxmaq üçün dəyişə bilərsiniz)</span></label><input type="number" name="days" min="0.5" step="0.5" required>
+      <label class="f">Qeyd</label><input type="text" name="note" maxlength="500" placeholder="məs. əmr №…">
+      <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" type="button" data-close>Ləğv et</button><button class="btn pri" type="submit">Saxla</button></div></form>`);
+    const f = $('#lv-f', m);
+    const calc = () => { const n = spanDays(f.start_date.value, f.end_date.value); if (n) f.days.value = n; };
+    f.start_date.addEventListener('change', () => { if (!f.end_date.value || f.end_date.value < f.start_date.value) f.end_date.value = f.start_date.value; calc(); });
+    f.end_date.addEventListener('change', calc);
+    f.addEventListener('submit', (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('leave/records', { method: 'POST', body: Object.fromEntries(new FormData(f)) }); m.remove(); toast('Məzuniyyət qeyd edildi'); route(); }); });
+  };
+  $('#lv-add')?.addEventListener('click', () => recordForm(d.employees[0]?.id));
+  $$('[data-lv-rec]').forEach((b) => b.addEventListener('click', () => recordForm(b.dataset.lvRec)));
+
+  $$('[data-lv-set]').forEach((b) => b.addEventListener('click', () => {
+    const e = d.employees.find((x) => x.id === b.dataset.lvSet);
+    const m = modal(`<h2>${esc(e.full_name)} — məzuniyyət ayarları</h2><form id="lv-s" class="stack" style="gap:6px">
+      <label class="f">İllik məzuniyyət hüququ (gün)</label><input type="number" name="days_per_year" min="0" max="365" step="1" value="${e.balance.per_year_custom ? esc(e.balance.per_year) : ''}" placeholder="boş = şirkət standartı (${esc(d.default_days)})">
+      <p class="small muted" style="margin:0">Əmək Məcəlləsinə görə əsas məzuniyyət ən azı 21 təqvim günüdür; staj, iş şəraiti və vəzifəyə görə artıra bilərsiniz.</p>
+      <div class="grid-2"><div><label class="f">Qalıq (gün)</label><input type="number" name="carryover" step="0.5" value="${e.carryover_year ? esc(e.carryover_input) : ''}" placeholder="məs. 7"></div>
+      <div><label class="f">Hansı ilin əvvəlinə</label><input type="number" name="carryover_year" min="1990" max="${d.year}" value="${esc(e.carryover_year || d.year)}"></div></div>
+      <p class="small muted" style="margin:0">Məs. 2026-cı ilin əvvəlinə 7 gün yazsanız: qalıq = 7 + 2026 hüququ − 2026-da istifadə olunan. Boş saxlasanız, yalnız bu ilin hüququ sayılır. Növbəti illərə istifadə olunmamış günlər avtomatik keçir.</p>
+      <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" type="button" data-close>Ləğv et</button><button class="btn pri" type="submit">Saxla</button></div></form>`);
+    $('#lv-s', m).addEventListener('submit', (ev) => { ev.preventDefault(); busy(ev.submitter, async () => { await api(`leave/employees/${e.id}`, { method: 'PUT', body: Object.fromEntries(new FormData(ev.target)) }); m.remove(); toast('Saxlanıldı'); route(); }); });
+  }));
+
+  $$('[data-lv-link]').forEach((b) => b.addEventListener('click', async () => {
+    const e = d.employees.find((x) => x.id === b.dataset.lvLink);
+    if (e.link_active && !await ask(`${e.full_name} üçün yeni link yaradılsın?\nKöhnə link işləməyəcək.`, { ok: 'Yeni link yarat' })) return;
+    busy(b, async () => {
+      const out = await api(`leave/employees/${e.id}/link`, { method: 'POST' });
+      const m = modal(`<h2>${esc(e.full_name)} — məzuniyyət səhifəsi</h2><p class="small">Bu linki işçiyə göndərin (WhatsApp, e-poçt). İşçi hər dəfə bu linkdən girib qalığını, tarixçəsini görəcək və məzuniyyət sorğusu göndərə biləcək. Giriş üçün parol lazım deyil — linki yalnız işçinin özünə verin.</p>
+        ${linkBox(out.link)}<div class="row" style="justify-content:space-between;margin-top:14px"><button class="btn sm danger" type="button" id="lv-revoke">Linki deaktiv et</button><button class="btn" type="button" data-close>Bağla</button></div>`);
+      $('#lv-revoke', m).addEventListener('click', (ev) => busy(ev.currentTarget, async () => { await api(`leave/employees/${e.id}/link/revoke`, { method: 'POST' }); m.remove(); toast('Link deaktiv edildi'); route(); }));
+      m.addEventListener('click', (ev) => { if (ev.target === m || ev.target.closest('[data-close]')) route(); });
+    });
+  }));
+
+  $$('[data-lv-decide]').forEach((b) => b.addEventListener('click', async () => {
+    const st = b.dataset.status;
+    if (st !== 'approved' && !await ask(st === 'rejected' ? 'Sorğu rədd edilsin?' : 'Məzuniyyət ləğv edilsin? Günlər qalığa qayıdacaq.', { ok: st === 'rejected' ? 'Rədd et' : 'Ləğv et', danger: true })) return;
+    busy(b, async () => { await api(`leave/records/${b.dataset.lvDecide}/decision`, { method: 'POST', body: { status: st } }); toast(st === 'approved' ? 'Təsdiqləndi' : st === 'rejected' ? 'Rədd edildi' : 'Ləğv edildi'); route(); });
+  }));
+  $$('[data-lv-del]').forEach((b) => b.addEventListener('click', async () => {
+    if (!await ask('Qeyd birdəfəlik silinsin?', { ok: 'Sil', danger: true })) return;
+    busy(b, async () => { await api(`leave/records/${b.dataset.lvDel}`, { method: 'DELETE' }); toast('Silindi'); route(); });
+  }));
+}
+
 export const EXT_ROUTES = {
   assessments: viewAssessments, competency: viewCompetency, salary: viewSalary, references: viewReferences, automation: viewAutomation,
-  employees: viewEmployees, training: viewTraining, performance: viewPerformance, exit: viewExit, career: viewCareer, risk: viewRisk,
+  employees: viewEmployees, leave: viewLeave, training: viewTraining, performance: viewPerformance, exit: viewExit, career: viewCareer, risk: viewRisk,
 };

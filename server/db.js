@@ -439,6 +439,32 @@ const MIGRATIONS = [
   ALTER TABLE aggregator_jobs ADD COLUMN ai_allowed INTEGER NOT NULL DEFAULT 1;
   CREATE UNIQUE INDEX idx_aggregator_jobs_crawl ON aggregator_jobs(company_id, crawl_job_id) WHERE crawl_job_id IS NOT NULL;
   `,
+  // 13 — Məzuniyyət: işçi üzrə illik hüquq və keçən ildən qalıq, məzuniyyət qeydləri/sorğuları,
+  // işçinin öz qalığını görməsi üçün şəxsi link (/m/:token)
+  `
+  ALTER TABLE companies ADD COLUMN leave_days_default REAL NOT NULL DEFAULT 21;
+  ALTER TABLE employees ADD COLUMN leave_days_per_year REAL;
+  ALTER TABLE employees ADD COLUMN leave_carryover REAL NOT NULL DEFAULT 0;
+  ALTER TABLE employees ADD COLUMN leave_carryover_year INTEGER;
+  CREATE TABLE leave_records (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    type TEXT NOT NULL DEFAULT 'annual' CHECK (type IN ('annual','sick','unpaid','other')),
+    start_date TEXT NOT NULL, end_date TEXT NOT NULL, days REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'approved' CHECK (status IN ('pending','approved','rejected','cancelled')),
+    source TEXT NOT NULL DEFAULT 'hr' CHECK (source IN ('hr','employee')), note TEXT, decision_note TEXT,
+    created_by TEXT, decided_by TEXT, decided_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX idx_leave_emp ON leave_records(company_id, employee_id, start_date);
+  CREATE INDEX idx_leave_status ON leave_records(company_id, status);
+  CREATE TABLE employee_links (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE, token_hash TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
+    created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), last_seen_at TEXT
+  );
+  CREATE INDEX idx_employee_links ON employee_links(employee_id, status);
+  `,
 ];
 
 export const mediaDir = path.join(config.dataDir, 'media');

@@ -7,6 +7,7 @@ import { sha256 } from '../auth.js';
 import { newToken, inDays, publicLink, fail, must, shortId, clampStr, isPast, langOf } from './common.js';
 import { alternativeVacancies } from './matching.js';
 import { vacancyBrief } from './cv.js';
+import { selfView as leaveSelfView } from './leave.js';
 
 // Portal daxili istifadə vahidləri (linkin credit_cap limitindən çıxılır)
 export const UNITS = { cv_analysis: 2, cv_rewrite: 3, career_plan: 3, prep_questions: 1, prep_feedback: 2, transcribe: 1 };
@@ -67,11 +68,14 @@ export function publicCareer(token) {
   const base = { kind: 'career', company, first_name: (c?.full_name || '').split(' ')[0] || null, consent_given: !!l.consent_at, target_role: l.target_role, units_left: l.credit_cap - l.credits_used, units: UNITS, expires_at: l.expires_at };
   if (!l.consent_at) return base;
   const data = json(l.data, {});
+  // Namizəd artıq bu şirkətin işçisidirsə, məzuniyyət qalığını da görür
+  const employee = one("SELECT id FROM employees WHERE company_id = ? AND candidate_id = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1", l.company_id, l.candidate_id);
   const open = all("SELECT id, title FROM vacancies WHERE company_id = ? AND status = 'open' ORDER BY created_at DESC LIMIT 30", l.company_id);
   return {
     ...base, consent_matching: !!c.consent_matching, analysis: data.analysis || null, cv_draft: data.cv_draft || null, plan: data.plan || null, open_vacancies: open,
     vacancies: c.consent_matching ? alternativeVacancies(l.company_id, l.candidate_id, 5).vacancies : [],
     sessions: all('SELECT id, role, created_at, completed_at FROM prep_sessions WHERE career_link_id = ? ORDER BY created_at DESC', l.id),
+    leave: employee ? leaveSelfView(l.company_id, employee.id) : null,
   };
 }
 

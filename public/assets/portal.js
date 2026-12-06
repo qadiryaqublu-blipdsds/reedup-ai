@@ -1,9 +1,9 @@
 // Token ilə açılan səhifələr (giriş tələb etmir): psixometrik test (/t), işçi bilik testi (/k), referans (/r),
-// exit interview (/e), karyera köməkçisi və müsahibə məşqi (/c).
+// exit interview (/e), karyera köməkçisi və müsahibə məşqi (/c), işçinin məzuniyyət səhifəsi (/m).
 const parts = location.pathname.split('/').filter(Boolean);
 const token = parts.pop();
 const kind = parts.pop();
-const BASE = { t: 'tests', k: 'knowledge', r: 'references', e: 'exit', c: 'career' }[kind];
+const BASE = { t: 'tests', k: 'knowledge', r: 'references', e: 'exit', c: 'career', m: 'leave' }[kind];
 const API = new URL(`../api/public/${BASE}/${encodeURIComponent(token)}`, location.href).pathname;
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -202,6 +202,63 @@ async function exitInterview() {
   });
 }
 
+
+// ---------- Məzuniyyət (işçi özü görür; namizəd portalında da göstərilir) ----------
+const LV_ST = { pending: ['gözləyir', 'y'], approved: ['təsdiqlənib', 'g'], rejected: ['rədd edilib', 'r'], cancelled: ['ləğv edilib', ''] };
+const lvDays = (n) => `${Number(n ?? 0).toLocaleString('az-AZ', { maximumFractionDigits: 1 })} gün`;
+const lvDate = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('.') : '—'); // 18.12.2026
+// Eyni ildə olan aralıq qısa yazılır: 18.12 – 22.12.2026
+const lvRange = (a, b) => (String(a).slice(0, 4) === String(b).slice(0, 4) ? `${lvDate(a).slice(0, 5)} – ${lvDate(b)}` : `${lvDate(a)} – ${lvDate(b)}`);
+const lvSpan = (a, b) => (a && b && b >= a ? Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000) + 1 : 0);
+
+function leaveSummaryHtml(L) {
+  const b = L.balance;
+  const tone = b.remaining < 0 ? 'r' : b.remaining < 5 ? 'y' : 'g';
+  return `<div class="grid-4">
+      <div class="kpi"><small>Qalan məzuniyyət</small><b><span class="badge ${tone}" style="font-size:22px;padding:6px 12px">${lvDays(b.remaining)}</span></b><span>${b.year}-ci il üzrə</span></div>
+      <div class="kpi"><small>İstifadə etmisiniz</small><b>${lvDays(b.used)}</b><span>bu il</span></div>
+      <div class="kpi"><small>Bu ilin hüququ</small><b>${lvDays(b.entitled)}</b><span>illik ${lvDays(b.per_year)}${b.carryover ? ` · əvvəlki illərdən ${lvDays(b.carryover)}` : ''}</span></div>
+      <div class="kpi"><small>Təsdiq gözləyir</small><b>${lvDays(b.pending)}</b><span>istifadə edə bilərsiniz: ${lvDays(b.available)}</span></div>
+    </div>
+    ${L.on_leave ? `<div class="notice g" style="margin-top:14px">🌴 Hazırda məzuniyyətdəsiniz — <b>${lvDate(L.on_leave.end_date)}</b> tarixinədək.</div>` : L.next ? `<div class="notice" style="margin-top:14px">Növbəti məzuniyyətiniz: <b>${lvRange(L.next.start_date, L.next.end_date)}</b> (${lvDays(L.next.days)})</div>` : ''}
+    ${b.other.sick || b.other.unpaid || b.other.other ? `<p class="small muted" style="margin-top:10px">Bu il digər: xəstəlik ${lvDays(b.other.sick)} · ödənişsiz ${lvDays(b.other.unpaid)} · digər ${lvDays(b.other.other)} (qalıqdan çıxılmır)</p>` : ''}`;
+}
+
+function leaveHistoryHtml(L, { canCancel = false } = {}) {
+  if (!L.records.length) return '<p class="muted small">Hələ məzuniyyət qeydi yoxdur.</p>';
+  // Telefonda da sığsın deyə: status və düymə vəzifə xanasının altında, ayrıca sütun yoxdur
+  return `<div class="table-wrap"><table><thead><tr><th>Məzuniyyət</th><th>Tarix</th><th>Gün</th></tr></thead><tbody>${L.records.map((r) => {
+    const st = LV_ST[r.status] || [r.status, ''];
+    return `<tr><td>${esc(L.types[r.type] || r.type)}<br><span class="badge ${st[1]}">${esc(st[0])}</span>${r.note ? `<br><span class="small muted">${esc(r.note)}</span>` : ''}${r.decision_note ? `<br><span class="small muted">HR: ${esc(r.decision_note)}</span>` : ''}${canCancel && r.status === 'pending' ? `<br><button class="btn sm" type="button" data-lv-cancel="${esc(r.id)}" style="margin-top:6px">Geri götür</button>` : ''}</td><td style="white-space:nowrap">${lvRange(r.start_date, r.end_date)}</td><td style="white-space:nowrap">${lvDays(r.days)}</td></tr>`;
+  }).join('')}</tbody></table></div>`;
+}
+
+async function leavePage(d0) {
+  const d = d0 || await call();
+  const name = d.employee.first_name;
+  view.innerHTML = `${heroHtml('🌴', d.company || '', name ? `Salam, ${esc(name)}!` : 'Məzuniyyətim', `${esc(d.employee.position || '')}${d.employee.department ? ` · ${esc(d.employee.department)}` : ''} — məzuniyyət qalığınız və tarixçəniz`)}
+  <div class="card">${leaveSummaryHtml(d)}</div>
+  <div class="card"><h2><span class="ic">📝</span>Məzuniyyət sorğusu</h2>
+    <form id="lv-req" class="stack" style="gap:6px">
+      <div class="grid-2"><div><label class="f">Növ</label><select name="type">${d.request_types.map((t) => `<option value="${t}">${esc(d.types[t])}</option>`).join('')}</select></div><div><label class="f">Gün sayı</label><input type="text" name="days" readonly id="lv-n" placeholder="tarixləri seçin"></div></div>
+      <div class="grid-2"><div><label class="f">Başlama</label><input type="date" name="start_date" min="${esc(d.today)}" required></div><div><label class="f">Bitmə (daxil)</label><input type="date" name="end_date" min="${esc(d.today)}" required></div></div>
+      <label class="f">Qeyd (istəyə bağlı)</label><input type="text" name="note" maxlength="500" placeholder="məs. ailə səfəri">
+      <p class="small muted" style="margin:4px 0 0">Gün sayı təqvim günü ilə hesablanır. Sorğu HR-a gedir; təsdiqləndikdən sonra qalığınızdan çıxılır.</p>
+      <button class="btn pri block" type="submit" style="margin-top:8px">Sorğu göndər</button>
+    </form></div>
+  <div class="card"><h2><span class="ic">🗂️</span>Tarixçə</h2>${leaveHistoryHtml(d, { canCancel: true })}</div>
+  <p class="small muted" style="text-align:center">Bu səhifə yalnız sizin üçündür — linki başqası ilə paylaşmayın. Səhifəni telefonda əlfəcinə əlavə edin ki, hər dəfə asan açasınız.</p>`;
+  const f = $('#lv-req');
+  const upd = () => { if (f.start_date.value && (!f.end_date.value || f.end_date.value < f.start_date.value)) f.end_date.value = f.start_date.value; const n = lvSpan(f.start_date.value, f.end_date.value); $('#lv-n').value = n ? `${n} gün` : ''; };
+  f.start_date.addEventListener('change', upd); f.end_date.addEventListener('change', upd);
+  f.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(f)); delete body.days;
+    busy(e.submitter, async () => { const out = await call('/requests', 'POST', body); toast('Sorğunuz HR-a göndərildi'); leavePage(out); });
+  });
+  $$('[data-lv-cancel]').forEach((b) => b.addEventListener('click', () => busy(b, async () => { const out = await call(`/requests/${b.dataset.lvCancel}/cancel`, 'POST', {}); toast('Sorğu geri götürüldü'); leavePage(out); })));
+}
+
 // ---------- Karyera köməkçisi + müsahibə məşqi ----------
 async function career(tab = 'cv') {
   const d = await call();
@@ -218,7 +275,7 @@ async function career(tab = 'cv') {
   const a = d.analysis; const cvd = d.cv_draft; const p = d.plan;
   const u = d.units;
   view.innerHTML = `${heroHtml('🚀', d.company || '', 'Karyera köməkçisi', `${d.target_role ? `Hədəf: ${esc(d.target_role)} · ` : ''}AI limiti: <b>${d.units_left}</b> vahid qalıb`)}
-  <div class="card"><div class="tabs">${[['cv', 'CV analizi'], ['plan', 'Karyera planı'], ['prep', 'Müsahibə məşqi'], ['jobs', 'Vakansiyalar']].map(([k, l]) => `<button type="button" data-tab="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
+  <div class="card"><div class="tabs">${[['cv', 'CV analizi'], ['plan', 'Karyera planı'], ['prep', 'Müsahibə məşqi'], ['jobs', 'Vakansiyalar'], ...(d.leave ? [['leave', 'Məzuniyyət']] : [])].map(([k, l]) => `<button type="button" data-tab="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div data-pane="cv" class="${tab === 'cv' ? '' : 'hidden'}">
       <div class="row"><input id="c-role" value="${esc(d.target_role || '')}" placeholder="Hədəf vəzifə" style="max-width:280px"><button class="btn pri sm" id="c-an">CV-ni təhlil et (${u.cv_analysis} vahid)</button><button class="btn sm" id="c-rw">CV-ni yenidən yaz (${u.cv_rewrite} vahid)</button></div>
       ${a ? `<h3>Ümumi təhlil</h3><p class="small">${esc(a.summary)}</p><div class="grid-2"><div><h3>Güclü tərəflər</h3>${li(a.strengths)}</div><div><h3>Zəif tərəflər</h3>${li(a.weaknesses)}</div></div>
@@ -234,6 +291,7 @@ async function career(tab = 'cv') {
         <h3>Öyrənmə</h3>${li((p.learning || []).map((x) => `${x.topic} (${x.format}) — ${x.reason}`))}` : ''}
     </div>
     <div data-pane="prep" class="${tab === 'prep' ? '' : 'hidden'}" id="prep"></div>
+    ${d.leave ? `<div data-pane="leave" class="${tab === 'leave' ? '' : 'hidden'}">${leaveSummaryHtml(d.leave)}<h3>Tarixçə</h3>${leaveHistoryHtml(d.leave)}<p class="small muted">Məzuniyyət sorğusu üçün HR-dan şəxsi məzuniyyət linkinizi istəyin.</p></div>` : ''}
     <div data-pane="jobs" class="${tab === 'jobs' ? '' : 'hidden'}">
       ${d.consent_matching ? (d.vacancies.length ? `<div class="stack" style="gap:8px">${d.vacancies.map((v) => `<div class="list-item"><span><b>${esc(v.title)}</b></span><span class="badge">${v.score}% uyğun</span></div>`).join('')}</div>` : '<p class="muted">Hazırda profilinizə uyğun açıq vakansiya tapılmadı.</p>')
         : `<p class="small">Uyğun vakansiyaları görmək üçün razılıq verin.</p><button class="btn sm" id="c-match">Uyğun vakansiyaları göstər</button>`}
@@ -283,6 +341,6 @@ function openSession(s, u) {
   box.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-const RUN = { t: assessment, k: knowledge, r: reference, e: exitInterview, c: career }[kind];
+const RUN = { t: assessment, k: knowledge, r: reference, e: exitInterview, c: career, m: () => leavePage() }[kind];
 if (!RUN) fail('Link etibarsızdır');
 else RUN().catch((e) => fail(e.message));

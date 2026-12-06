@@ -17,6 +17,7 @@ import * as trn from './modules/training.js';
 import * as perf from './modules/performance.js';
 import * as exit from './modules/exit.js';
 import * as career from './modules/career.js';
+import * as leave from './modules/leave.js';
 import * as risk from './modules/risk.js';
 import * as demo from './modules/demo.js';
 import * as whatsapp from './modules/whatsapp.js';
@@ -82,6 +83,10 @@ export function mountPublic(r) {
   r.post('/public/exit/:token/submit', publicLimiter, wrap(async (req, res) => res.json(await exit.submitExit(req.params.token, b(req)))));
 
   // Karyera köməkçisi və müsahibəyə hazırlıq
+  // İşçinin məzuniyyət səhifəsi (/m/:token)
+  r.get('/public/leave/:token', publicLimiter, wrap(async (req, res) => res.json(leave.publicLeave(req.params.token))));
+  r.post('/public/leave/:token/requests', publicLimiter, wrap(async (req, res) => res.status(201).json(leave.requestLeave(req.params.token, b(req)))));
+  r.post('/public/leave/:token/requests/:rid/cancel', publicLimiter, wrap(async (req, res) => res.json(leave.cancelOwnRequest(req.params.token, req.params.rid))));
   r.get('/public/career/:token', publicLimiter, wrap(async (req, res) => res.json(career.publicCareer(req.params.token))));
   r.post('/public/career/:token/consent', publicLimiter, wrap(async (req, res) => { if (b(req).accept !== true) throw new HttpError(400, 'Razılıq tələb olunur'); res.json(career.careerConsent(req.params.token, { matching: b(req).matching })); }));
   r.post('/public/career/:token/matching', publicLimiter, wrap(async (req, res) => res.json(career.careerConsent(req.params.token, { matching: b(req).matching === true }))));
@@ -161,6 +166,17 @@ export function mountPrivate(r) {
   r.post('/automation/run', hr, wrap(async (req, res) => { audit(req, 'automation.run', 'automation', req.companyId); res.json(await auto.runCompany(req.companyId, 'manual')); }));
   r.get('/notifications', (req, res) => res.json(auto.listNotifications(req.companyId, { unread: req.query.unread === '1' })));
   r.post('/notifications/read', (req, res) => res.json(auto.markRead(req.companyId, b(req).id || null)));
+
+  // Məzuniyyət
+  r.get('/leave', (req, res) => res.json(leave.overview(req.companyId)));
+  r.put('/leave/settings', requireRole('owner'), (req, res) => { const out = leave.setDefault(req.companyId, b(req).default_days); audit(req, 'leave.settings', 'company', req.companyId, out); res.json(out); });
+  r.get('/leave/employees/:id', (req, res) => res.json(leave.employeeLeave(req.companyId, req.params.id)));
+  r.put('/leave/employees/:id', hr, (req, res) => { const out = leave.setEmployeeSettings(req.companyId, req.params.id, b(req)); audit(req, 'leave.employee_settings', 'employee', req.params.id, { days_per_year: b(req).days_per_year ?? null, carryover: b(req).carryover ?? null }); res.json(out); });
+  r.post('/leave/employees/:id/link', hr, (req, res) => { const out = leave.createLink(req.companyId, req.user.id, req.params.id); audit(req, 'leave.link', 'employee', req.params.id); res.status(201).json(out); });
+  r.post('/leave/employees/:id/link/revoke', hr, (req, res) => { audit(req, 'leave.link_revoke', 'employee', req.params.id); res.json(leave.revokeLinks(req.companyId, req.params.id)); });
+  r.post('/leave/records', hr, (req, res) => { const out = leave.addRecord(req.companyId, req.user.id, b(req)); audit(req, 'leave.create', 'leave_record', out.id, { employee: out.employee_id, days: out.days, type: out.type }); res.status(201).json(out); });
+  r.post('/leave/records/:id/decision', hr, (req, res) => { const out = leave.decide(req.companyId, req.user.id, req.params.id, b(req).status, b(req).note); audit(req, `leave.${out.status}`, 'leave_record', out.id); res.json(out); });
+  r.delete('/leave/records/:id', hr, (req, res) => { audit(req, 'leave.delete', 'leave_record', req.params.id); res.json(leave.deleteRecord(req.companyId, req.params.id)); });
 
   // İşçilər və onboarding
   r.get('/employees', (req, res) => res.json({ employees: emp.listEmployees(req.companyId, { status: req.query.status }), hired_pending: emp.hiredWithoutEmployee(req.companyId) }));

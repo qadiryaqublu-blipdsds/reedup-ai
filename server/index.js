@@ -84,8 +84,8 @@ router.get('/assets/*', (req, res) => {
   sendStatic(req, res, file);
 });
 router.get('/i/:token', (req, res) => sendStatic(req, res, path.join(pub, 'interview.html')));
-// Token səhifələri: test (/t), bilik testi (/k), referans (/r), exit interview (/e), karyera köməkçisi (/c)
-router.get('/:kind(t|k|r|e|c)/:token', (req, res) => sendStatic(req, res, path.join(pub, 'portal.html')));
+// Token səhifələri: test (/t), bilik testi (/k), referans (/r), exit interview (/e), karyera köməkçisi (/c), məzuniyyət (/m)
+router.get('/:kind(t|k|r|e|c|m)/:token', (req, res) => sendStatic(req, res, path.join(pub, 'portal.html')));
 // Açıq tanıtım səhifəsi (giriş tələb etmir)
 router.get('/welcome', (req, res) => sendStatic(req, res, path.join(pub, 'landing.html')));
 router.get('/', (req, res) => {
