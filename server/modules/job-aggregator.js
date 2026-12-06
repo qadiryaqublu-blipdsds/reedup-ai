@@ -356,7 +356,8 @@ export function submitPartnerJob(companyId, input = {}) {
       existing.terms_url !== termsUrl,
       existing.rights_note !== rightsNote,
     ].some(Boolean);
-    const status = changed ? 'pending' : existing.status;
+    // Dəyişiklik və ya köhnəlmiş elanın partnyor tərəfindən yenidən göndərilməsi → yenidən moderasiya
+    const status = changed || existing.status === 'expired' ? 'pending' : existing.status;
     run(
       `UPDATE aggregator_jobs SET fingerprint = ?, title = ?, employer = ?, location = ?, employment_type = ?,
        description = ?, salary_min = ?, salary_max = ?, currency = ?, published_at = ?, source_url = ?,
@@ -689,12 +690,17 @@ function upsertFeedItem(companyId, source, item) {
 function expireStaleJobs(companyId) {
   run(
     `UPDATE aggregator_jobs SET status = 'expired', updated_at = datetime('now')
-     WHERE company_id = ? AND status IN ('pending','approved') AND crawl_job_id IS NULL AND NOT EXISTS (
-       SELECT 1 FROM aggregator_job_sources js JOIN aggregator_sources s ON s.id = js.source_id
-       WHERE js.company_id = aggregator_jobs.company_id AND js.job_id = aggregator_jobs.id
-         AND s.enabled = 1 AND s.rights_confirmed = 1 AND js.last_seen_at >= datetime('now', ?)
+     WHERE company_id = ? AND status IN ('pending','approved') AND crawl_job_id IS NULL AND (
+       -- RSS/API lentindən gələn elan: son MAX_JOB_AGE_DAYS gündə heç bir aktiv mənbədə görünməyibsə
+       (origin != 'partner_api' AND NOT EXISTS (
+         SELECT 1 FROM aggregator_job_sources js JOIN aggregator_sources s ON s.id = js.source_id
+         WHERE js.company_id = aggregator_jobs.company_id AND js.job_id = aggregator_jobs.id
+           AND s.enabled = 1 AND s.rights_confirmed = 1 AND js.last_seen_at >= datetime('now', ?)
+       ))
+       -- Partnyorun POST /api/v1/jobs ilə göndərdiyi elan: lent mənbəyi yoxdur, yalnız partnyor uzun müddət yeniləməyibsə
+       OR (origin = 'partner_api' AND updated_at < datetime('now', ?))
      )`,
-    companyId, `-${MAX_JOB_AGE_DAYS} days`,
+    companyId, `-${MAX_JOB_AGE_DAYS} days`, `-${MAX_JOB_AGE_DAYS} days`,
   );
 }
 

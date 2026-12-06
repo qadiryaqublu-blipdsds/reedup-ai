@@ -221,3 +221,33 @@ test('disabled feeds cannot be collected', async () => {
   aggregator.disableSource('co_agg_test', source.id);
   await assert.rejects(aggregator.collectSource('co_agg_test', source.id), { status: 409 });
 });
+
+test('feed collection does not expire fresh partner API jobs; stale ones expire and revive on resubmit', async () => {
+  const source = aggregator.listSources('co_agg_other')[0]; // əvvəlki testdə əlavə olunmuş aktiv RSS mənbəyi
+  const input = {
+    external_id: 'partner-keep-1', title: 'Partner backend developer', employer: 'Partner LLC', location: 'Baku',
+    source_name: 'Partner LLC', source_url: 'https://employer.example/jobs/backend',
+    terms_url: 'https://employer.example/terms', rights_confirmed: true, rights_note: 'Employer authorized Reedup.',
+  };
+  const submitted = aggregator.submitPartnerJob('co_agg_other', input);
+  aggregator.moderateJob('co_agg_other', null, submitted.id, 'approved');
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => (new URL(String(url)).pathname === '/robots.txt'
+    ? new Response('User-agent: *\nAllow: /', { status: 200 })
+    : new Response('<?xml version="1.0"?><rss><channel></channel></rss>', { status: 200, headers: { 'content-type': 'application/rss+xml' } }));
+  const status = () => aggregator.listJobs('co_agg_other', { status: 'all', q: input.title })[0].status;
+  try {
+    await aggregator.collectSource('co_agg_other', source.id);
+    assert.equal(status(), 'approved');
+    assert.equal(aggregator.publicJobs('co_agg_other', { q: input.title }).total, 1);
+
+    run("UPDATE aggregator_jobs SET updated_at = datetime('now', '-400 days') WHERE id = ?", submitted.id);
+    await aggregator.collectSource('co_agg_other', source.id);
+    assert.equal(status(), 'expired');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const again = aggregator.submitPartnerJob('co_agg_other', input);
+  assert.equal(again.status, 'pending');
+  assert.equal(again.changed, false);
+});
