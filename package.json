@@ -11,7 +11,8 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "crawl": "node server/crawler/cli.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

@@ -67,6 +67,15 @@ Connector yazılmayan mənbələr:
 - **rabota.az, offer.az:** sayt açılmır.
 - **banker.az:** xəbər saytıdır, vakansiyalar məqalə kimi dərc olunur. Gələcəkdə baxıla bilər.
 
+## Gündəlik işləmə
+- **Daimi işləyən server (Railway, VPS):** `CRAWLER_ENABLED=true` olduqda veb prosesin daxili taymeri hər gün `CRAWLER_HOUR` (Bakı vaxtı) saatında işə düşür.
+- **cPanel / LiteSpeed:** hostinq 5 dəqiqə sorğu gəlməyən Node prosesini dayandırır, ona görə daxili taymerə güvənmək olmaz. Cron Jobs bölməsində gündə bir dəfə bu əmr işə salınır:
+  ```
+  cd ~/reedup-ai && ~/nodevenv/reedup-ai/24/bin/npm run crawl >> data/crawler.log 2>&1
+  ```
+- Hər iki yol eyni bazadakı kilidi istifadə edir (`crawl_meta`), ona görə gündə yalnız bir dəfə və bir prosesdə işləyir. Əl ilə yenidən işlətmək üçün: `npm run crawl -- --force`.
+- Crawler-i yalnız **bir mühitdə** aktiv edin (eyni saytlara iki dəfə sorğu getməsin).
+
 ## İdarəetmə API
 Bütün sorğulara `x-crawler-key: <CRAWLER_ADMIN_KEY>` başlığı əlavə olunur.
 - `GET /ai/api/crawler/sources`: mənbələr və onların vəziyyəti

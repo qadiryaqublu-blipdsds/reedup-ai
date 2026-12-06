@@ -232,17 +232,34 @@ export async function listSources() {
 // ---------- Gündəlik planlayıcı ----------
 const bakuNow = () => new Date(Date.now() + 4 * 3600 * 1000); // Bakı UTC+4 (yay vaxtı yoxdur)
 let timer = null;
+const LOCK_HOURS = 3;
+
+// Gündəlik işləmə: bu gün artıq işləyibsə və ya başqa proses (cron / veb proses) hazırda işlədirsə, ötürülür.
+// Kilid bazadadır, ona görə cron skripti ilə veb prosesi eyni anda işləmir.
+export async function runDaily({ force = false } = {}) {
+  const today = bakuNow().toISOString().slice(0, 10);
+  if (!force && one("SELECT value FROM crawl_meta WHERE key = 'last_daily'")?.value === today) return { status: 'skipped', note: 'Bu gün artıq işləyib' };
+  const until = new Date(Date.now() + LOCK_HOURS * 3600 * 1000).toISOString();
+  const got = run(`INSERT INTO crawl_meta (key, value) VALUES ('lock', ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE crawl_meta.value < ?`, until, new Date().toISOString());
+  if (!got.changes) return { status: 'skipped', note: 'Başqa proses işlədir' };
+  run("INSERT INTO crawl_meta (key, value) VALUES ('last_daily', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", today);
+  try {
+    return await runAll({ trigger: 'schedule' });
+  } finally {
+    run("DELETE FROM crawl_meta WHERE key = 'lock'");
+  }
+}
+
+// Daimi işləyən serverdə (Railway, VPS) daxili taymer. cPanel/LiteSpeed boş qalan prosesi dayandırdığı üçün
+// orada cron ilə `npm run crawl` istifadə olunur (README).
 export function startCrawlerScheduler() {
   if (timer || !config.crawler.enabled || config.env === 'test') return;
   const tick = async () => {
-    const now = bakuNow();
-    const today = now.toISOString().slice(0, 10);
-    if (now.getUTCHours() !== config.crawler.hourBaku) return;
-    if (one("SELECT value FROM crawl_meta WHERE key = 'last_daily'")?.value === today) return;
-    run("INSERT INTO crawl_meta (key, value) VALUES ('last_daily', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", today);
+    if (bakuNow().getUTCHours() !== config.crawler.hourBaku) return;
     try {
-      const r = await runAll({ trigger: 'schedule' });
-      console.log('[crawler] gündəlik işləmə bitdi', JSON.stringify(r));
+      const r = await runDaily();
+      if (r.status !== 'skipped') console.log('[crawler] gündəlik işləmə bitdi', JSON.stringify(r));
     } catch (e) { console.error('[crawler] gündəlik işləmə xətası', e.message); }
   };
   timer = setInterval(tick, 10 * 60 * 1000);

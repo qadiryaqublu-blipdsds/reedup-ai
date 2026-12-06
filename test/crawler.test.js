@@ -317,3 +317,13 @@ test('aqreqatora ötürmə: moderasiya, toplu təsdiq, arxiv → expired, opt-ou
   assert.ok(dash.crawler.linked);
   assert.ok(dash.crawler.sources.some((s) => s.id === 'smartjob'));
 });
+
+test('gündəlik işləmə: bu gün işləyibsə və ya kilid tutulubsa ötürülür (cron + veb proses)', async () => {
+  const { engine, db } = await mods();
+  const today = new Date(Date.now() + 4 * 3600 * 1000).toISOString().slice(0, 10);
+  db.run("INSERT INTO crawl_meta (key, value) VALUES ('last_daily', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", today);
+  assert.match((await engine.runDaily()).note, /artıq/);
+  db.run("INSERT INTO crawl_meta (key, value) VALUES ('lock', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", new Date(Date.now() + 3600e3).toISOString());
+  assert.match((await engine.runDaily({ force: true })).note, /Başqa proses/);
+  db.run("DELETE FROM crawl_meta WHERE key = 'lock'");
+});
