@@ -118,11 +118,28 @@ export function crawlerSummary(companyId) {
      FROM crawl_sources s ORDER BY s.status = 'active' DESC, s.id`,
     companyId,
   );
+  // Hər mənbənin son işləməsinin nəticəsi — panel real vəziyyəti göstərsin
+  const lastRun = (sourceId) => one(
+    `SELECT status, trigger, started_at, finished_at, listed, fetched, created, updated, closed, note
+     FROM crawl_runs WHERE source_id = ? ORDER BY id DESC LIMIT 1`, sourceId,
+  ) || null;
+  const lock = one("SELECT value FROM crawl_meta WHERE key = 'lock'")?.value;
+  const running = (!!lock && lock > new Date().toISOString())
+    || !!one("SELECT 1 FROM crawl_runs WHERE status = 'running' AND started_at >= datetime('now', '-1 hour') LIMIT 1");
+  const last = one("SELECT max(started_at) AS started_at, max(finished_at) AS finished_at FROM crawl_runs WHERE status != 'skipped'");
   return {
     enabled: config.crawler.enabled,
     linked: targetCompanyId() === companyId,
     claimable: canClaim(),
     hourBaku: config.crawler.hourBaku,
-    sources,
+    running,
+    lastStartedAt: last?.started_at || null,
+    lastFinishedAt: last?.finished_at || null,
+    totals: {
+      active_jobs: one("SELECT COUNT(*) n FROM crawl_jobs WHERE status = 'active'").n,
+      pending: one("SELECT COUNT(*) n FROM aggregator_jobs WHERE company_id = ? AND crawl_job_id IS NOT NULL AND status = 'pending'", companyId).n,
+      approved: one("SELECT COUNT(*) n FROM aggregator_jobs WHERE company_id = ? AND crawl_job_id IS NOT NULL AND status = 'approved'", companyId).n,
+    },
+    sources: sources.map((s) => ({ ...s, last_run: lastRun(s.id) })),
   };
 }

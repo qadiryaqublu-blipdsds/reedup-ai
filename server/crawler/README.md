@@ -19,14 +19,20 @@ Hər işləmədən sonra birləşdirilmiş vakansiyalar `CRAWLER_COMPANY_ID` şi
 - Opt-out zamanı mənbənin bütün elanları və mətnləri silinir, aqreqatorda isə `removed` olur.
 - `ai_allowed = 0` olan elanlar aqreqatorda da işarələnir ("AI yox").
 
+## Nə vaxt işləyir
+- Hər gün `CRAWLER_HOUR` (Bakı vaxtı) saatından sonra bir dəfə. Server o saatda yenidən başlasa, toplama elə həmin gün sonra aparılır.
+- Panelde **Aqreqator → Avtomatik toplayıcı → "İndi topla"** düyməsi ilə əl ilə (ən tez 30 dəqiqədən bir).
+- Panel hər mənbənin son işləməsini göstərir: nə vaxt olub, neçə elan tapılıb, neçəsi yenidir, xəta olubsa hansı.
+
 ## Qoruyucu qaydalar (mənbə avtomatik dayandırılır)
 | Hal | Vəziyyət |
 |---|---|
 | Connector faylında `tos.allowed: false` (saytın şərtləri qadağan edir) | `paused_tos` |
-| robots.txt sayta girişi bağlayır | `paused_robots`. Ayrı qadağan səhifələr isə sadəcə ötürülür |
+| robots.txt sayta girişi bağlayır | `paused_robots`, ~20 saat sonra yenidən yoxlanılır. Ayrı qadağan səhifələr isə sadəcə ötürülür |
+| robots.txt müvəqqəti açılmır (5xx, şəbəkə) | dayandırılmır, işləmə xəta sayılır və növbəti dəfə yenidən cəhd olunur |
 | HTTP 401/403/451 | `paused_blocked`, əl ilə açılana qədər |
 | HTTP 429 | `paused_blocked`, `Retry-After` müddəti və ya 24 saat |
-| Ardıcıl `CRAWLER_MAX_ERRORS` uğursuz işləmə | `paused_error` |
+| Ardıcıl `CRAWLER_MAX_ERRORS` uğursuz işləmə | `paused_error`, ~20 saat sonra yenidən cəhd |
 | `CRAWLER_OPTOUT_DOMAINS` siyahısındakı domen | `opt_out` |
 
 Başqa qaydalar:

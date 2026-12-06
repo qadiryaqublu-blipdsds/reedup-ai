@@ -168,6 +168,22 @@ test('robots.txt qadağası və şərtlər (ToS) qadağası mənbəni dayandır�
   assert.equal((await engine.runSource('t_d')).status, 'stopped');
   assert.equal((await engine.listSources()).find((x) => x.id === 't_d').status, 'paused_robots');
 
+  // Sayt robots.txt-ni açdı: gözləmə müddəti keçəndən sonra mənbə özü bərpa olunur
+  site.robots.d = 'User-agent: *\nAllow: /';
+  site.pages['d/job/1'] = jobPage({ title: 'Satış meneceri', company: 'D MMC', city: 'Bakı', desc: LONG });
+  const { run: dbRun } = await import('../server/db.js');
+  dbRun("UPDATE crawl_sources SET paused_until = ? WHERE id = 't_d'", new Date(Date.now() - 1000).toISOString());
+  assert.equal((await engine.runSource('t_d')).status, 'ok');
+  assert.equal((await engine.listSources()).find((x) => x.id === 't_d').status, 'active');
+
+  // robots.txt müvəqqəti açılmır (503): mənbə həmişəlik dayandırılmır, sadəcə bu dəfə xəta
+  site.status.d = 503;
+  const tmp = await engine.runSource('t_d');
+  delete site.status.d;
+  assert.equal(tmp.status, 'error');
+  assert.match(tmp.note, /robots\.txt açılmadı/);
+  assert.equal((await engine.listSources()).find((x) => x.id === 't_d').status, 'active');
+
   engine.registerConnector(fakeConnector(sitemapJsonLdConnector, 'e', { tos: { allowed: false, note: 'qadağa' } }));
   hits.length = 0;
   assert.equal((await engine.runSource('t_e')).status, 'skipped');
@@ -312,10 +328,15 @@ test('aqreqatora ötürmə: moderasiya, toplu təsdiq, arxiv → expired, opt-ou
   assert.equal(removed.status, 'removed');
   assert.equal(removed.description, null);
 
-  // Panel xülasəsi
+  // Panel xülasəsi: hər mənbənin son işləməsinin real nəticəsi göstərilir
   const dash = agg.dashboard('co_crawl');
   assert.ok(dash.crawler.linked);
   assert.ok(dash.crawler.sources.some((s) => s.id === 'smartjob'));
+  const ta = dash.crawler.sources.find((s) => s.id === 't_a');
+  assert.ok(ta.last_run && ta.last_run.listed > 0, 'son işləmənin sayları paneldə var');
+  assert.equal(dash.crawler.running, false);
+  assert.ok(dash.crawler.lastStartedAt);
+  assert.equal(typeof dash.crawler.totals.active_jobs, 'number');
 });
 
 test('gündəlik işləmə: bu gün işləyibsə və ya kilid tutulubsa ötürülür (cron + veb proses)', async () => {
@@ -325,7 +346,34 @@ test('gündəlik işləmə: bu gün işləyibsə və ya kilid tutulubsa ötürü
   assert.match((await engine.runDaily()).note, /artıq/);
   db.run("INSERT INTO crawl_meta (key, value) VALUES ('lock', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", new Date(Date.now() + 3600e3).toISOString());
   assert.match((await engine.runDaily({ force: true })).note, /Başqa proses/);
+  assert.equal(engine.isRunning(), true, 'kilid tutulubsa panel "gedir" göstərir');
   db.run("DELETE FROM crawl_meta WHERE key = 'lock'");
+
+  // Proses ortada dayanıbsa (köhnə kilid), "last_daily" yazılmayıb — həmin gün yenidən işləyir
+  db.run("DELETE FROM crawl_meta WHERE key = 'last_daily'");
+  db.run("INSERT INTO crawl_meta (key, value) VALUES ('lock', ?)", new Date(Date.now() - 60e3).toISOString());
+  const r = await engine.runDaily();
+  assert.notEqual(r.status, 'skipped');
+  assert.equal(db.one("SELECT value FROM crawl_meta WHERE key = 'last_daily'").value, today);
+  assert.equal(db.one("SELECT value FROM crawl_meta WHERE key = 'lock'"), undefined, 'kilid buraxılır');
+});
+
+test('"İndi topla": söndürülübsə başlamır, təkrar basmada gözləmə müddəti var', async () => {
+  const { engine, db } = await mods();
+  const { config } = await import('../server/config.js');
+  assert.equal(engine.startManualRun().started, false, 'CRAWLER_ENABLED olmadan başlamır');
+  config.crawler.enabled = true;
+  try {
+    db.run("DELETE FROM crawl_meta WHERE key IN ('lock', 'last_manual')");
+    assert.equal(engine.startManualRun().started, true);
+    const again = engine.startManualRun();
+    assert.equal(again.started, false);
+    assert.match(again.reason, /dəqiqə/);
+    for (let i = 0; i < 200 && engine.isRunning(); i++) await new Promise((res) => setTimeout(res, 50));
+    assert.equal(engine.isRunning(), false, 'işləmə bitəndə kilid açılır');
+  } finally {
+    config.crawler.enabled = false;
+  }
 });
 
 test('bir neçə şirkət olduqda: sahib toplayıcını bir dəfə öz şirkətinə bağlayır', async () => {

@@ -23,8 +23,8 @@ import * as livekit from './modules/livekit.js';
 import * as aggregator from './modules/job-aggregator.js';
 import * as ext from './routes-ext.js';
 import { mountCrawler } from './crawler/routes.js';
-import { claimCompany as claimCrawlerCompany } from './crawler/publish.js';
-import { publishNow as publishCrawlerNow } from './crawler/engine.js';
+import { claimCompany as claimCrawlerCompany, targetCompanyId as targetCrawlerCompany } from './crawler/publish.js';
+import { publishNow as publishCrawlerNow, startManualRun as startCrawlerRun } from './crawler/engine.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -281,6 +281,16 @@ export function buildRouter() {
     audit(req, 'aggregator.crawler.claim', 'company', req.companyId);
     res.json({ ok: true, published: await publishCrawlerNow() });
   }));
+  // "İndi topla": bütün aktiv mənbələr arxa planda işləyir, nəticə paneldə görünür
+  r.post('/aggregator/crawler/run', requireRole('owner'), (req, res) => {
+    if (!targetCrawlerCompany() || targetCrawlerCompany() !== req.companyId) {
+      throw new HttpError(403, 'Toplayıcı bu şirkətə bağlı deyil');
+    }
+    const result = startCrawlerRun();
+    if (!result.started) throw new HttpError(409, result.reason);
+    audit(req, 'aggregator.crawler.run', 'company', req.companyId);
+    res.status(202).json({ ok: true });
+  });
   // Crawler mənbəsindən gələn gözləyən vakansiyaları birdəfəlik təsdiqlə/rədd et
   r.post('/aggregator/crawler/bulk-moderation', requireRole('owner'), (req, res) => {
     const result = aggregator.bulkModerate(req.companyId, req.user.id, { crawlSource: req.body?.source, status: req.body?.status });

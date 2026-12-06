@@ -47,9 +47,13 @@ export class Fetcher {
       const r = await this.#raw(`${origin}/robots.txt`, { accept: 'text/plain' });
       if (r.status >= 200 && r.status < 300) robots = new Robots(r.text, { token: ROBOTS_TOKEN });
       else if (r.status === 404 || r.status === 410) robots = new Robots('', { mode: 'allow_all' });
-      else robots = new Robots('', { mode: 'deny_all' }); // 401/403/429/5xx — ehtiyatla: heç nə toplanmır
-    } catch {
+      else { // 401/403/429/5xx — ehtiyatla: bu dəfə heç nə toplanmır, növbəti işləmədə yenidən yoxlanılır
+        robots = new Robots('', { mode: 'deny_all' });
+        robots.unavailable = `HTTP ${r.status}`;
+      }
+    } catch (e) {
       robots = new Robots('', { mode: 'deny_all' });
+      robots.unavailable = e?.name === 'AbortError' || e?.name === 'TimeoutError' ? 'cavab gecikdi' : 'şəbəkə xətası';
     }
     this.robotsCache.set(origin, robots);
     return robots;

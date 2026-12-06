@@ -65,10 +65,14 @@ export function setStatus(sourceId, status, reason, pausedUntil = null) {
   run("UPDATE crawl_sources SET status = ?, status_reason = ?, paused_until = ?, updated_at = datetime('now') WHERE id = ?", status, reason, pausedUntil, sourceId);
 }
 
+const retryLater = () => new Date(Date.now() + 20 * 3600 * 1000).toISOString(); // növbəti gündəlik işləmədə yenidən sına
+
 function canRun(s) {
   if (s.status === 'active') return { ok: true };
-  // Müvəqqəti dayandırma (429) vaxtı keçibsə yenidən sına
-  if (s.status === 'paused_blocked' && s.paused_until && new Date(s.paused_until) <= new Date()) return { ok: true, resume: true };
+  // Müvəqqəti dayandırma (429, robots.txt, ardıcıl xətalar) vaxtı keçibsə yenidən sına
+  if (['paused_blocked', 'paused_robots', 'paused_error'].includes(s.status) && s.paused_until && new Date(s.paused_until) <= new Date()) {
+    return { ok: true, resume: true };
+  }
   return { ok: false, reason: `${s.status}: ${s.status_reason || ''}`.trim() };
 }
 
@@ -114,6 +118,8 @@ export async function runSource(sourceId, { trigger = 'manual', maxDetails = con
   try {
     if (c.respectRobots !== false) {
       const robots = await fetcher.robots(new URL(c.homepage).origin);
+      // robots.txt açılmadı (şəbəkə, 5xx): müvəqqəti xətadır — mənbə həmişəlik dayandırılmır
+      if (robots.unavailable) throw new Error(`robots.txt açılmadı (${robots.unavailable}) — növbəti işləmədə yenidən yoxlanılacaq`);
       if (robots.mode === 'deny_all' || !robots.allows(c.homepage)) throw new RobotsError('robots.txt saytı botlara bağlayıb');
       if (!robots.aiAllowed) aiAllowed = 0; // Content-Signal: ai-train=no
     }
@@ -174,7 +180,7 @@ export async function runSource(sourceId, { trigger = 'manual', maxDetails = con
     } else if (e instanceof RobotsError) {
       status = 'stopped';
       note = e.message;
-      setStatus(sourceId, 'paused_robots', e.message);
+      setStatus(sourceId, 'paused_robots', e.message, retryLater()); // sayt robots.txt-ni dəyişsə, ertəsi gün özü bərpa olunur
     } else if (e instanceof ConfigMissingError) {
       status = 'skipped';
       note = e.message;
@@ -186,7 +192,7 @@ export async function runSource(sourceId, { trigger = 'manual', maxDetails = con
       note = String(e?.message || e).slice(0, 500);
       const errs = (s.consecutive_errors || 0) + 1;
       run('UPDATE crawl_sources SET last_error = ?, consecutive_errors = ? WHERE id = ?', note, errs, sourceId);
-      if (errs >= config.crawler.maxConsecutiveErrors) setStatus(sourceId, 'paused_error', `Ardıcıl ${errs} uğursuz işləmə: ${note}`);
+      if (errs >= config.crawler.maxConsecutiveErrors) setStatus(sourceId, 'paused_error', `Ardıcıl ${errs} uğursuz işləmə: ${note}`, retryLater());
       ctx.log('xəta:', note);
     }
   } finally {
@@ -231,32 +237,68 @@ export async function listSources() {
 
 // ---------- Gündəlik planlayıcı ----------
 const bakuNow = () => new Date(Date.now() + 4 * 3600 * 1000); // Bakı UTC+4 (yay vaxtı yoxdur)
+const bakuToday = () => bakuNow().toISOString().slice(0, 10);
 let timer = null;
-const LOCK_HOURS = 3;
+// Bütün mənbələrin işləməsi ~15-25 dəqiqə çəkir. Proses ortada dayanarsa (deploy, restart) kilid bu müddətdən sonra açılır.
+const LOCK_MINUTES = 60;
+// Əl ilə "İndi topla" ən tez bu qədər dəqiqədən bir (mənbə saytlarına yük olmasın)
+export const MANUAL_COOLDOWN_MIN = 30;
 
-// Gündəlik işləmə: bu gün artıq işləyibsə və ya başqa proses (cron / veb proses) hazırda işlədirsə, ötürülür.
-// Kilid bazadadır, ona görə cron skripti ilə veb prosesi eyni anda işləmir.
+// Bazadakı kilid: cron skripti ilə veb prosesi eyni anda işləmir
+function takeLock() {
+  const until = new Date(Date.now() + LOCK_MINUTES * 60 * 1000).toISOString();
+  return run(`INSERT INTO crawl_meta (key, value) VALUES ('lock', ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE crawl_meta.value < ?`, until, new Date().toISOString()).changes > 0;
+}
+const releaseLock = () => run("DELETE FROM crawl_meta WHERE key = 'lock'");
+const setMeta = (key, value) => run('INSERT INTO crawl_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value);
+const getMeta = (key) => one('SELECT value FROM crawl_meta WHERE key = ?', key)?.value || null;
+
+export function isRunning() {
+  if (allRunning) return true;
+  const lock = getMeta('lock');
+  return !!lock && lock > new Date().toISOString();
+}
+
+// Gündəlik işləmə: bu gün artıq tam işləyibsə və ya başqa proses hazırda işlədirsə, ötürülür.
+// "last_daily" yalnız işləmə bitəndə yazılır: proses ortada dayanarsa, həmin gün yenidən cəhd olunur.
 export async function runDaily({ force = false } = {}) {
-  const today = bakuNow().toISOString().slice(0, 10);
-  if (!force && one("SELECT value FROM crawl_meta WHERE key = 'last_daily'")?.value === today) return { status: 'skipped', note: 'Bu gün artıq işləyib' };
-  const until = new Date(Date.now() + LOCK_HOURS * 3600 * 1000).toISOString();
-  const got = run(`INSERT INTO crawl_meta (key, value) VALUES ('lock', ?)
-    ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE crawl_meta.value < ?`, until, new Date().toISOString());
-  if (!got.changes) return { status: 'skipped', note: 'Başqa proses işlədir' };
-  run("INSERT INTO crawl_meta (key, value) VALUES ('last_daily', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", today);
+  const today = bakuToday();
+  if (!force && getMeta('last_daily') === today) return { status: 'skipped', note: 'Bu gün artıq işləyib' };
+  if (!takeLock()) return { status: 'skipped', note: 'Başqa proses işlədir' };
   try {
-    return await runAll({ trigger: 'schedule' });
+    const r = await runAll({ trigger: 'schedule' });
+    setMeta('last_daily', today);
+    return r;
   } finally {
-    run("DELETE FROM crawl_meta WHERE key = 'lock'");
+    releaseLock();
   }
+}
+
+// Panel üçün "İndi topla": arxa planda bütün aktiv mənbələri işlədir
+export function startManualRun() {
+  if (!config.crawler.enabled) return { started: false, reason: 'Toplayıcı serverdə söndürülüb (CRAWLER_ENABLED)' };
+  const last = getMeta('last_manual');
+  if (last && Date.now() - new Date(last).getTime() < MANUAL_COOLDOWN_MIN * 60 * 1000) {
+    const wait = Math.ceil((new Date(last).getTime() + MANUAL_COOLDOWN_MIN * 60 * 1000 - Date.now()) / 60000);
+    return { started: false, reason: `Toplama bu yaxınlarda başladılıb. ${wait} dəqiqə sonra yenidən cəhd edin.` };
+  }
+  if (allRunning || !takeLock()) return { started: false, reason: 'Toplama artıq gedir' };
+  setMeta('last_manual', new Date().toISOString());
+  runAll({ trigger: 'manual' })
+    .then((r) => console.log('[crawler] əl ilə işləmə bitdi', JSON.stringify(r)))
+    .catch((e) => console.error('[crawler] əl ilə işləmə xətası', e.message))
+    .finally(releaseLock);
+  return { started: true };
 }
 
 // Daimi işləyən serverdə (Railway, VPS) daxili taymer. cPanel/LiteSpeed boş qalan prosesi dayandırdığı üçün
 // orada cron ilə `npm run crawl` istifadə olunur (README).
+// Təyin olunmuş saat keçibsə və bu gün hələ işləməyibsə (məs. server o saatda yenidən başladı), dərhal işləyir.
 export function startCrawlerScheduler() {
   if (timer || !config.crawler.enabled || config.env === 'test') return;
   const tick = async () => {
-    if (bakuNow().getUTCHours() !== config.crawler.hourBaku) return;
+    if (bakuNow().getUTCHours() < config.crawler.hourBaku) return;
     try {
       const r = await runDaily();
       if (r.status !== 'skipped') console.log('[crawler] gündəlik işləmə bitdi', JSON.stringify(r));

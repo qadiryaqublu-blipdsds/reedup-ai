@@ -334,6 +334,18 @@ async function viewVacancies(openId) {
   if (openId && vacs.some((v) => v.id === openId)) vacancyDetail(openId);
 }
 
+// Crawler mənbəsinin son işləməsi: nə vaxt, neçə elan tapıldı, neçəsi yeni, xəta varsa nə
+const fmtDateTime = (d) => (d ? new Date(d.includes('T') ? d : d.replace(' ', 'T') + 'Z').toLocaleString('az-AZ', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
+const CRAWL_RUN_STATUS = { ok: ['uğurlu', 'g'], partial: ['qismən', 'y'], running: ['gedir…', 'y'], error: ['xəta', 'r'], stopped: ['dayandı', 'r'], skipped: ['ötürüldü', ''] };
+function crawlRunCell(r) {
+  if (!r) return '<span class="small muted">hələ işləməyib</span>';
+  const st = CRAWL_RUN_STATUS[r.status] || [r.status, ''];
+  const when = fmtDateTime(r.finished_at || r.started_at);
+  const counts = r.status === 'skipped' ? '' : `<br><span class="small">${r.listed} tapıldı · ${r.created} yeni · ${r.updated} yeniləndi${r.closed ? ` · ${r.closed} bağlandı` : ''}</span>`;
+  const note = r.note && r.status !== 'ok' ? `<br><span class="small muted">${esc(r.note)}</span>` : '';
+  return `<span class="badge ${st[1]}">${esc(st[0])}</span> <span class="small muted">${esc(when)}</span>${counts}${note}`;
+}
+
 async function viewAggregator() {
   if (ME.user.role !== 'owner') {
     $('#view').innerHTML = '<div class="empty"><b>İcazə yoxdur</b>Vakansiya mənbələrini yalnız şirkət sahibi idarə edə bilər.</div>';
@@ -391,11 +403,12 @@ async function viewAggregator() {
   const CRAWL_STATUS = { active: ['aktiv', 'g'], paused_tos: ['şərtlər qadağan edir', 'r'], paused_robots: ['robots.txt bağlayıb', 'r'], paused_blocked: ['sayt blokladı', 'y'], paused_error: ['xətalar', 'y'], opt_out: ['sayt imtina edib', 'r'], disabled: ['söndürülüb', ''] };
   $('#view').insertAdjacentHTML('beforeend', `
   <section class="card" style="margin-top:20px">
-    <div class="row between"><h2 style="margin:0"><span class="ic">🕷️</span>Avtomatik toplayıcı (crawler)</h2><span class="badge ${crawler.enabled ? 'g' : 'y'}">${crawler.enabled ? `hər gecə ${String(crawler.hourBaku).padStart(2, '0')}:00` : 'serverdə söndürülüb'}</span></div>
+    <div class="row between"><h2 style="margin:0"><span class="ic">🕷️</span>Avtomatik toplayıcı (crawler)</h2><span class="row"><span class="badge ${crawler.running ? 'y' : crawler.enabled ? 'g' : 'y'}">${crawler.running ? 'toplama gedir…' : crawler.enabled ? `hər gün ${String(crawler.hourBaku).padStart(2, '0')}:00-dan sonra` : 'serverdə söndürülüb'}</span>${crawler.enabled && crawler.linked ? `<button class="btn sm pri" type="button" id="crawler-run" ${crawler.running ? 'disabled' : ''}>${crawler.running ? 'Toplanır…' : 'İndi topla'}</button>` : ''}</span></div>
+    ${crawler.totals ? `<p class="small" style="margin:8px 0 0">Son toplama: <b>${crawler.lastStartedAt ? fmtDateTime(crawler.lastStartedAt) : 'hələ olmayıb'}</b> · Bazada aktiv vakansiya: <b>${crawler.totals.active_jobs}</b> · Moderasiya gözləyir: <b>${crawler.totals.pending}</b> · Lentdə: <b>${crawler.totals.approved}</b></p>` : ''}
     <p class="small muted">Yalnız robots.txt və istifadə şərtləri icazə verən açıq saytlardan toplanır. Elanlar burada moderasiyaya düşür; ictimai lentdə qısa çıxarış və mənbə linki göstərilir. Şərtləri qadağan edən saytlar avtomatik dayandırılır.</p>
     ${!crawler.linked && crawler.claimable ? '<div class="notice" style="margin:10px 0"><b>Toplanan vakansiyalar hələ heç bir şirkətə bağlı deyil.</b><br>Bağlasanız, onlar bu şirkətin moderasiya növbəsinə düşəcək.<div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="crawler-claim">Toplanan elanları bu şirkətə bağla</button></div></div>' : ''}
     ${!crawler.linked && !crawler.claimable && crawler.sources.length ? '<div class="notice" style="margin:10px 0">Toplanan vakansiyalar başqa şirkətə bağlıdır (CRAWLER_COMPANY_ID).</div>' : ''}
-    ${crawler.sources.length ? `<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Mənbə</th><th>Vəziyyət</th><th>Aktiv elan</th><th>Son uğurlu</th><th>Gözləyən</th></tr></thead><tbody>${crawler.sources.map((s) => { const st = CRAWL_STATUS[s.status] || [s.status, '']; return `<tr><td><b>${esc(s.name)}</b>${s.ai_allowed ? '' : ' <span class="badge y" title="Sayt AI istifadəsinə icazə vermir">AI yox</span>'}</td><td><span class="badge ${st[1]}" title="${esc(s.status_reason || '')}">${esc(st[0])}</span>${s.last_error ? `<br><span class="small" style="color:var(--red,#c45b64)">${esc(s.last_error)}</span>` : ''}</td><td>${s.active_postings}</td><td>${fmtDate(s.last_ok_at)}</td><td>${s.pending_jobs ? `<span class="row"><button class="btn sm pri" type="button" data-bulk-source="${esc(s.id)}" data-status="approved">Hamısını təsdiqlə (${s.pending_jobs})</button><button class="btn sm danger" type="button" data-bulk-source="${esc(s.id)}" data-status="rejected">Rədd et</button></span>` : '—'}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty"><b>Toplayıcı hələ işləməyib</b>Serverdə CRAWLER_ENABLED=true olduqda ilk işləmədən sonra mənbələr burada görünəcək.</div>'}
+    ${crawler.sources.length ? `<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Mənbə</th><th>Vəziyyət</th><th>Aktiv elan</th><th>Son işləmə</th><th>Gözləyən</th></tr></thead><tbody>${crawler.sources.map((s) => { const st = CRAWL_STATUS[s.status] || [s.status, '']; return `<tr><td><b>${esc(s.name)}</b>${s.ai_allowed ? '' : ' <span class="badge y" title="Sayt AI istifadəsinə icazə vermir">AI yox</span>'}</td><td><span class="badge ${st[1]}" title="${esc(s.status_reason || '')}">${esc(st[0])}</span>${s.status !== 'active' && s.status_reason ? `<br><span class="small muted">${esc(s.status_reason)}</span>` : ''}${s.last_error ? `<br><span class="small" style="color:var(--red,#c45b64)">${esc(s.last_error)}</span>` : ''}</td><td>${s.active_postings}</td><td>${crawlRunCell(s.last_run)}</td><td>${s.pending_jobs ? `<span class="row"><button class="btn sm pri" type="button" data-bulk-source="${esc(s.id)}" data-status="approved">Hamısını təsdiqlə (${s.pending_jobs})</button><button class="btn sm danger" type="button" data-bulk-source="${esc(s.id)}" data-status="rejected">Rədd et</button></span>` : '—'}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty"><b>Toplayıcı hələ işləməyib</b>Serverdə CRAWLER_ENABLED=true olduqda ilk işləmədən sonra mənbələr burada görünəcək.</div>'}
   </section>
   <section class="card" style="margin-top:20px">
     <div class="row between"><h2 style="margin:0"><span class="ic">✓</span>İctimai lentdəki elanlar</h2><span class="badge g">${data.approvedJobs.length} təsdiqlənib</span></div>
@@ -442,6 +455,12 @@ async function viewAggregator() {
     if (!await ask('Mənbə dayandırılacaq və onun elanları ictimai lentdən çıxacaq. Davam edilsin?', { ok: 'Dayandır', danger: true })) return;
     busy(button, async () => { await api(`aggregator/sources/${button.dataset.disableSource}`, { method: 'DELETE' }); toast('Mənbə dayandırıldı'); route(); });
   }));
+  $('#crawler-run')?.addEventListener('click', (event) => busy(event.currentTarget, async () => {
+    await api('aggregator/crawler/run', { method: 'POST' });
+    toast('Toplama başladı. Bir neçə dəqiqə çəkir — nəticə bu cədvəldə görünəcək.');
+    route();
+  }));
+  if (crawler.running) setTimeout(() => { if (location.hash === '#/aggregator') route(); }, 30000);
   $('#crawler-claim')?.addEventListener('click', (event) => busy(event.currentTarget, async () => {
     const result = await api('aggregator/crawler/claim', { method: 'POST' });
     toast(`Bağlandı: ${result.published?.created ?? 0} elan moderasiya növbəsinə əlavə edildi`);
