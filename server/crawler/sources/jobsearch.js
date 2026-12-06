@@ -24,7 +24,9 @@ export default {
       const found = links(r.text, /href="(\/vacancies\/[a-z0-9-]*?-(\d+))"/g, 'https://jobsearch.az/');
       let added = 0;
       for (const [href, m] of found) if (!items.has(m[2])) { items.set(m[2], { externalId: m[2], url: href, lastmod: null }); added++; }
-      if (found.size < PER_PAGE || added === 0) { complete = true; break; } // son səhifə
+      if (found.size < PER_PAGE) { complete = true; break; } // son səhifə
+      // Səhifə yeni elan vermədi (sayt ?page= parametrini nəzərə almır). Siyahı tam deyil: görünməyən elanlar bağlanmasın.
+      if (added === 0) break;
     }
     if (!items.size) throw new Error('Siyahıda elan linki tapılmadı (saytın quruluşu dəyişib?)');
     return { items: [...items.values()], complete };
