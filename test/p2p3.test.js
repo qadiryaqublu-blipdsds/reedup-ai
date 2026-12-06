@@ -1,10 +1,13 @@
 // P2/P3 inteqrasiya testi: real HTTP server + müvəqqəti DB + mock AI. İşə salmaq: npm test
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
+import jwt from 'jsonwebtoken';
 
 const PORT = 19000 + Math.floor(Math.random() * 1000);
 const ROOT = `http://127.0.0.1:${PORT}/ai/`;
@@ -27,10 +30,38 @@ async function call(p, { method = 'GET', body, form, auth = true } = {}) {
 const pub = (p, o = {}) => call(p, { ...o, auth: false });
 const tokenOf = (link) => link.split('/').pop();
 const ok = (r, s = 200) => assert.equal(r.status, s, JSON.stringify(r.data).slice(0, 400));
+const outboundWhatsapp = () => fs.existsSync(path.join(dataDir, 'whatsapp-mock.ndjson'))
+  ? fs.readFileSync(path.join(dataDir, 'whatsapp-mock.ndjson'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse)
+  : [];
+async function postWhatsappMessage(messageId, text) {
+  const body = JSON.stringify({
+    entry: [{ changes: [{ value: {
+      metadata: { phone_number_id: 'wa-test-phone' },
+      messages: [{ id: messageId, from: '994555000111', type: 'text', text: { body: text } }],
+    } }] }],
+  });
+  const signature = `sha256=${crypto.createHmac('sha256', 'wa-test-secret').update(body).digest('hex')}`;
+  return fetch(`${BASE}webhooks/whatsapp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hub-signature-256': signature },
+    body,
+  });
+}
+async function postLiveKitEvent(event, authorization) {
+  const body = JSON.stringify(event);
+  const headers = { 'content-type': 'application/webhook+json' };
+  if (authorization !== null) {
+    headers.authorization = authorization || jwt.sign({
+      sha256: crypto.createHash('sha256').update(body).digest('base64'),
+    }, 'lk-test-secret', { issuer: 'lk-test-key', expiresIn: '5m' });
+  }
+  return fetch(`${BASE}webhooks/livekit`, { method: 'POST', headers, body });
+}
 
 before(async () => {
+  const preload = pathToFileURL(path.resolve('test/mock-whatsapp-fetch.js')).href;
   proc = spawn(process.execPath, ['server/index.js'], {
-    env: { ...process.env, NODE_ENV: 'test', PORT: String(PORT), BASE_PATH: '/ai', DATA_DIR: dataDir, AI_PROVIDER: 'mock', JWT_SECRET: 'y'.repeat(40), PUBLIC_URL: `http://127.0.0.1:${PORT}`, OUTBOUND_WEBHOOK_URL: '', CREDITS_SIGNUP_BONUS: '2000' },
+    env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${preload}`].filter(Boolean).join(' '), NODE_ENV: 'test', PORT: String(PORT), BASE_PATH: '/ai', DATA_DIR: dataDir, WHATSAPP_MOCK_LOG: path.join(dataDir, 'whatsapp-mock.ndjson'), AI_PROVIDER: 'mock', JWT_SECRET: 'y'.repeat(40), PUBLIC_URL: `http://127.0.0.1:${PORT}`, OUTBOUND_WEBHOOK_URL: '', CREDITS_SIGNUP_BONUS: '2000', META_WA_ACCESS_TOKEN: 'wa-test-access-token', META_WA_VERIFY_TOKEN: 'wa-test-verify', META_WA_APP_SECRET: 'wa-test-secret', META_WA_PHONE_NUMBER_ID: 'wa-test-phone', META_WA_BUSINESS_NUMBER: '994501234567', LIVEKIT_URL: 'wss://test.livekit.cloud', LIVEKIT_API_KEY: 'lk-test-key', LIVEKIT_API_SECRET: 'lk-test-secret' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   proc.stderr.on('data', (d) => process.stderr.write(d));
@@ -53,6 +84,32 @@ Təhsil: ADU, Marketinq, 2019. Dillər: Azərbaycan, ingilis (C1).`;
 
 let vacancyId, candidateId, applicationId, employeeId;
 
+test('WhatsApp webhook Meta verification and request signature', async () => {
+  const verify = await fetch(`${BASE}webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=wa-test-verify&hub.challenge=challenge-123`);
+  assert.equal(verify.status, 200);
+  assert.equal(await verify.text(), 'challenge-123');
+
+  const invalid = await fetch(`${BASE}webhooks/whatsapp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(invalid.status, 401);
+
+  const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [] });
+  const signature = `sha256=${crypto.createHmac('sha256', 'wa-test-secret').update(body).digest('hex')}`;
+  const accepted = await fetch(`${BASE}webhooks/whatsapp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hub-signature-256': signature },
+    body,
+  });
+  assert.equal(accepted.status, 200);
+  assert.equal(await accepted.text(), 'EVENT_RECEIVED');
+});
+
+test('SMTP-siz server: şifrə bərpası aydın 503 mesajı qaytarır (gizlədilmir)', async () => {
+  const r = await pub('auth/forgot', { method: 'POST', body: { email: 'hr@p2.az' } });
+  assert.equal(r.status, 503);
+  assert.equal(r.data.code, 'smtp_not_configured');
+  assert.match(r.data.error, /qurulmayıb/);
+});
+
 test('hazırlıq: qeydiyyat, vakansiya, namizəd, müraciət', async () => {
   ok(await call('auth/register', { method: 'POST', body: { company: 'P2 MMC', name: 'Leyla HR', email: 'hr@p2.az', password: 'sifre12345' } }), 201);
   const v = await call('vacancies', { method: 'POST', body: { title: 'Satış meneceri', department: 'Satış', skills: 'CRM, B2B', min_experience_years: 2, salary_min: 1200, salary_max: 1800 } });
@@ -69,6 +126,100 @@ test('hazırlıq: qeydiyyat, vakansiya, namizəd, müraciət', async () => {
   applicationId = apps.data[0].id;
   const me = await call('me');
   assert.ok(me.data.credit_costs.voice_interview > 0, 'P2 xərcləri /me-də görünməlidir');
+  assert.equal(me.data.livekit_available, true);
+});
+
+test('WhatsApp: START → razılıq → ardıcıl cavablar → tamamlanma; imtina və dublikat hadisə', async () => {
+  const qs = await call('question-sets/generate', { method: 'POST', body: { vacancy_id: vacancyId, count: 3 } });
+  ok(qs);
+  const created = await call('interviews', { method: 'POST', body: { candidate_id: candidateId, vacancy_id: vacancyId, question_set_id: qs.data.id, mode: 'whatsapp' } });
+  ok(created, 201);
+  assert.ok(created.data.whatsapp_link);
+
+  const token = tokenOf(created.data.link);
+  const start = await postWhatsappMessage('wa-start-1', `START ${token}`);
+  assert.equal(start.status, 200);
+  assert.match(outboundWhatsapp().at(-1).text.body, /Davam etmək üçün/);
+  const duplicateStart = await postWhatsappMessage('wa-start-1', `START ${token}`);
+  assert.equal(duplicateStart.status, 200);
+  assert.equal(outboundWhatsapp().length, 1, 'eyni Meta hadisəsi ikinci cavab yaratmamalıdır');
+
+  assert.equal((await postWhatsappMessage('wa-consent-1', 'Bəli')).status, 200);
+  const started = await pub(`public/interviews/${token}`);
+  ok(started);
+  assert.equal(started.data.consent_given, true);
+  for (let i = 0; i < started.data.questions.length; i++) {
+    assert.equal((await postWhatsappMessage(`wa-answer-${i}`, `Bu sual üzrə konkret nümunə ${i + 1}.`)).status, 200);
+  }
+  const completed = await call(`interviews/${created.data.interview.id}`);
+  ok(completed);
+  assert.equal(completed.data.status, 'completed');
+  assert.equal(completed.data.answers.length, started.data.questions.length);
+
+  const declined = await call('interviews', { method: 'POST', body: { candidate_id: candidateId, vacancy_id: vacancyId, question_set_id: qs.data.id, mode: 'whatsapp' } });
+  ok(declined, 201);
+  const declinedToken = tokenOf(declined.data.link);
+  assert.equal((await postWhatsappMessage('wa-start-decline', `START ${declinedToken}`)).status, 200);
+  assert.equal((await postWhatsappMessage('wa-consent-decline', 'Xeyr')).status, 200);
+  const cancelled = await call(`interviews/${declined.data.interview.id}`);
+  ok(cancelled);
+  assert.equal(cancelled.data.status, 'cancelled');
+});
+
+test('LiveKit: planlama, consent, tokenlər, imzalı webhook, yekun status və HR qiymətləndirməsi', async () => {
+  const qs = await call('question-sets/generate', { method: 'POST', body: { vacancy_id: vacancyId, count: 3 } });
+  ok(qs);
+  const scheduledAt = new Date(Date.now() + 5 * 60_000).toISOString();
+  const created = await call('interviews', {
+    method: 'POST',
+    body: { candidate_id: candidateId, vacancy_id: vacancyId, question_set_id: qs.data.id, mode: 'live', scheduled_at: scheduledAt, duration_min: 30 },
+  });
+  ok(created, 201);
+  assert.equal(created.data.interview.meeting_status, 'scheduled');
+  const interviewId = created.data.interview.id;
+  const token = tokenOf(created.data.link);
+
+  assert.equal((await pub(`public/interviews/${token}/live-token`, { method: 'POST', body: {} })).status, 409);
+  ok(await pub(`public/interviews/${token}/consent`, { method: 'POST', body: { accept: true } }));
+  assert.equal((await pub(`public/interviews/${token}/live-token`, { method: 'POST', body: {} })).status, 409);
+  ok(await pub(`public/interviews/${token}/live-confirm`, { method: 'POST', body: {} }));
+
+  const candidateTicket = await pub(`public/interviews/${token}/live-token`, { method: 'POST', body: {} });
+  ok(candidateTicket);
+  assert.equal(candidateTicket.data.url, 'wss://test.livekit.cloud');
+  assert.ok(candidateTicket.data.token);
+  const hrTicket = await call(`interviews/${interviewId}/live-token`, { method: 'POST', body: {} });
+  ok(hrTicket);
+  assert.ok(hrTicket.data.token);
+
+  const roomName = `reedup-${interviewId}`;
+  const joined = {
+    id: 'lk-event-joined-1',
+    event: 'participant_joined',
+    room: { name: roomName },
+    participant: { identity: `candidate:${candidateId}`, name: 'Namizəd' },
+  };
+  assert.equal((await postLiveKitEvent(joined, null)).status, 401);
+  assert.equal((await postLiveKitEvent(joined)).status, 200);
+  assert.equal((await postLiveKitEvent(joined)).status, 200);
+  let details = await call(`interviews/${interviewId}`);
+  ok(details);
+  assert.equal(details.data.meeting_status, 'in_progress');
+  assert.equal(details.data.participants.length, 1, 'təkrar webhook iştirakçını dublikat yaratmamalıdır');
+
+  assert.equal((await postLiveKitEvent({ id: 'lk-event-finished-1', event: 'room_finished', room: { name: roomName } })).status, 200);
+  details = await call(`interviews/${interviewId}`);
+  ok(details);
+  assert.equal(details.data.meeting_status, 'completed');
+  const evaluation = await call(`interviews/${interviewId}/evaluation`, {
+    method: 'PUT',
+    body: { rating: 5, notes: 'Strukturlaşdırılmış cavablar verdi.' },
+  });
+  ok(evaluation);
+  assert.equal(evaluation.data.rating, 5);
+  assert.equal((await call(`interviews/${interviewId}/evaluations`)).data.length, 1);
+  const report = await call(`interviews/${interviewId}/report`, { method: 'POST', body: {} });
+  assert.equal(report.status, 409, 'qeydə alınmayan canlı görüş üçün AI hesabatı yaradılmamalıdır');
 });
 
 test('səsli müsahibə: media yüklənir, transkript, follow-up, hesabat; ləğvdə kredit qaytarılır', async () => {
@@ -369,6 +520,44 @@ test('test (demo) məlumatları: yaratma, test göndərmə, silmə', async () =>
   assert.equal((await call('candidates')).data.length, before);
   ok(await call(`candidates/${candidateId}`));
   assert.equal((await call('demo')).data.active, false);
+});
+
+test('toplu CV: paralel emal, sıra qorunur, eyni yükləmədə təkrar fayl', async () => {
+  const fd = new FormData();
+  const names = ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'];
+  names.forEach((n, i) => fd.append('files', new Blob([i === 4 ? `${CV}\nVariant 0` : `${CV}\nVariant ${i}`], { type: 'text/plain' }), n));
+  fd.append('vacancy_id', vacancyId);
+  fd.append('consent_processing', 'true');
+  const r = await call('candidates/upload', { method: 'POST', form: fd });
+  ok(r);
+  assert.deepEqual(r.data.results.map((x) => x.file), names);
+  assert.equal(r.data.results.filter((x) => x.ok).length, 4);
+  assert.match(r.data.results[4].error, /təkrarlanır/);
+});
+
+test('statik fayllar: ETag/304, gzip, açıq tanıtım səhifəsi və qiymətlər', async () => {
+  const css = await fetch(`${ROOT}assets/reedup.css`);
+  assert.equal(css.status, 200);
+  assert.equal(css.headers.get('cache-control'), 'no-cache');
+  const etag = css.headers.get('etag');
+  assert.ok(etag);
+  assert.equal((await fetch(`${ROOT}assets/reedup.css`, { headers: { 'if-none-match': etag } })).status, 304);
+  const js = await fetch(`${ROOT}assets/app.js`);
+  assert.equal(js.headers.get('content-encoding'), 'gzip');
+  assert.match(await js.text(), /function boot/); // fetch gzip-i özü açır
+  const w = await fetch(`${ROOT}welcome`);
+  assert.equal(w.status, 200);
+  const landing = await w.text();
+  assert.match(landing, /assets\/landing\.js/);
+  assert.match(landing, /assets\/brand\/reedup-mark\.svg/);
+  const logo = await fetch(`${ROOT}assets/brand/reedup-mark.svg`);
+  assert.equal(logo.status, 200);
+  assert.equal(logo.headers.get('content-type'), 'image/svg+xml');
+  assert.match(await logo.text(), /<svg/);
+  const p = await pub('pricing');
+  ok(p);
+  assert.equal(p.data.credit_costs.cv_score, 1);
+  assert.equal(p.data.signup_bonus, 2000);
 });
 
 test('viewer P2/P3 yazma əməliyyatlarını edə bilmir', async () => {

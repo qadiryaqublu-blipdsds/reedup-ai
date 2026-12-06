@@ -1,10 +1,13 @@
 // Reedup AI — HR paneli (asılılıqsız, hash routing). Bütün düymələr real API əməliyyatlarına bağlıdır.
 import { EXT_ROUTES, candidateP2 } from './p2p3.js';
+import { startLive, stopLive, refreshCounts, bindShell, renderForgot, renderReset, viewInbox, candidateMail, emailSettings } from './live.js';
+import { mountLiveRoom } from './live-room.js';
 const API = new URL('api/', location.href.split('#')[0].replace(/[^/]*$/, '')).pathname;
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtDate = (d) => (d ? new Date(d.includes('T') ? d : d.replace(' ', 'T') + 'Z').toLocaleDateString('az-AZ', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—');
+const localDateTime = (d) => { if (!d) return ''; const x = new Date(d); if (!Number.isFinite(x.getTime())) return ''; x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
 const STAGE = { applied: 'Müraciət', screened: 'Baxıldı', shortlisted: 'Qısa siyahı', interview: 'Müsahibə', offer: 'Təklif', hired: 'İşə qəbul', rejected: 'İmtina', withdrawn: 'Geri çəkildi' };
 const GROUP = { strong: ['Güclü uyğunluq', 'g'], potential: ['Potensial', 'y'], weak: ['Zəif', 'r'] };
 const REC = { strong_yes: ['Güclü tövsiyə', 'g'], yes: ['Tövsiyə olunur', 'g'], maybe: ['Əlavə yoxlama', 'y'], no: ['Tövsiyə olunmur', 'r'] };
@@ -21,7 +24,8 @@ async function api(path, { method = 'GET', body, form } = {}) {
   const isJson = (r.headers.get('content-type') || '').includes('json');
   const data = isJson ? await r.json() : await r.text();
   if (!r.ok) {
-    if (r.status === 401 && !path.startsWith('auth/')) { ME = null; renderAuth(); }
+    // Sessiya bitibsə giriş ekranı; artıq çıxış edilibsə (şifrə bərpası ekranı və s.) heç nə dəyişmir
+    if (r.status === 401 && !path.startsWith('auth/') && ME) { ME = null; renderAuth(); }
     const err = new Error((isJson && data.error) || `Xəta (${r.status})`);
     err.status = r.status; err.code = isJson ? data.code : null;
     throw err;
@@ -43,7 +47,7 @@ async function busy(btn, fn) {
   const html = btn.innerHTML;
   btn.disabled = true;
   btn.innerHTML = `<span class="spin"></span> Gözləyin…`;
-  try { return await fn(); } catch (e) { toast(e.message, true); } finally { btn.disabled = false; btn.innerHTML = html; refreshCredits(); }
+  try { return await fn(); } catch (e) { toast(e.message, true); } finally { btn.disabled = false; btn.innerHTML = html; if (ME) refreshCredits(); }
 }
 
 const cost = (svc) => (ME?.credit_costs?.[svc] ? `<span class="cost">${ME.credit_costs[svc]} kr</span>` : '');
@@ -51,7 +55,8 @@ const cost = (svc) => (ME?.credit_costs?.[svc] ? `<span class="cost">${ME.credit
 function ring(value, size = '') {
   const v = Math.max(0, Math.min(100, Number(value) || 0));
   const r = size ? 23 : 40; const c = 2 * Math.PI * r; const box = size ? 54 : 92;
-  return `<div class="ring ${size}"><svg width="${box}" height="${box}"><circle class="t" cx="${box / 2}" cy="${box / 2}" r="${r}"/><circle class="v" cx="${box / 2}" cy="${box / 2}" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - v / 100)}"/></svg><span>${value == null ? '—' : Math.round(v)}</span></div>`;
+  // --c: halqa boşdan dolmağa başlayır (CSS animasiyası)
+  return `<div class="ring ${size}"><svg width="${box}" height="${box}"><circle class="t" cx="${box / 2}" cy="${box / 2}" r="${r}"/><circle class="v" cx="${box / 2}" cy="${box / 2}" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - v / 100)}" style="--c:${c}"/></svg><span>${value == null ? '—' : Math.round(v)}</span></div>`;
 }
 const scoreBadge = (s) => (s == null ? '<span class="badge">—</span>' : `<span class="badge ${s >= 75 ? 'g' : s >= 50 ? 'y' : 'r'}">${s}/100</span>`);
 const hero = (icon, kicker, title, text, right = '') => `<section class="page-hero"><div><span class="kicker"><i></i>${esc(kicker)}</span><div class="title"><span class="hero-icon">${icon}</span><div><h1>${title}</h1><p>${esc(text)}</p></div></div></div>${right}</section>`;
@@ -71,28 +76,36 @@ function modal(html) {
 async function refreshCredits() {
   try { const c = await api('credits'); $('#credits').textContent = `${c.balance} kredit`; } catch { /* ignore */ }
 }
-async function refreshBell() {
-  try {
-    const n = (await api('notifications?unread=1')).unread;
-    $('#bell-n').textContent = n > 99 ? '99+' : String(n);
-    $('#bell-n').classList.toggle('hidden', !n);
-  } catch { /* ignore */ }
+const refreshBell = () => refreshCounts();
+
+// KPI rəqəmləri 0-dan son dəyərə qədər sayılır (yalnız tam ədədlər)
+function countUp(root) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  $$('.kpi b, .result-head .big', root).forEach((el) => {
+    const end = Number(el.textContent.trim());
+    if (!Number.isFinite(end) || !Number.isInteger(end) || end <= 0 || el.children.length) return;
+    const t0 = performance.now(); const dur = 700;
+    const step = (t) => { const k = Math.min(1, (t - t0) / dur); el.textContent = String(Math.round(end * (1 - (1 - k) ** 3))); if (k < 1) requestAnimationFrame(step); };
+    el.textContent = '0';
+    requestAnimationFrame(step);
+  });
 }
 
 // ---------- Auth ----------
 function renderAuth(mode = 'login') {
+  stopLive();
   $('#topbar').classList.add('hidden');
   $('#view').innerHTML = `
   <div class="auth">
     <div>
       <span class="kicker"><i></i>Reedup AI</span>
-      <h1>İşə qəbulu <span class="grad">saatlara</span>, qərarı <span class="grad">sübutlara</span> əsaslandırın.</h1>
-      <p class="lead">CV analizi, namizəd uyğunlaşdırması, AI müsahibə, HR assistent və işə qəbul analitikası — bir paneldə, Reedup ATS ilə inteqrasiyada.</p>
+      <h1>İşə qəbul üçün süni intellekt köməkçiniz</h1>
+      <p class="lead">CV analizi, AI müsahibə, psixometrik testlər, onboarding və performans — bir paneldə, Reedup ATS ilə inteqrasiyada. AI tövsiyə edir, qərarı siz verirsiniz.</p>
+      <p class="auth-guide">${mode === 'login' ? 'Hesabınız varsa daxil olun. Yeni şirkət üçün qeydiyyat bölməsini seçin.' : 'Şirkətin adını və əlaqə məlumatlarınızı yazaraq hesab yaradın.'}</p>
       <div class="feat">
-        <div><span>📄</span>AI CV Scoring</div><div><span>🎯</span>Candidate Matching</div>
-        <div><span>💬</span>AI Text Interview</div><div><span>🧭</span>HR Assistant</div>
-        <div><span>✍️</span>Vakansiya generatoru</div><div><span>📊</span>Recruitment Analytics</div>
+        ${['CV analizi və sıralama', 'Namizəd uyğunlaşdırma', 'Yazılı, səsli, video müsahibə', 'Psixometrik testlər', 'HR Assistant', 'Onboarding və performans'].map((t) => `<div><span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>${t}</div>`).join('')}
       </div>
+      <a class="more-link" href="welcome">Platforma haqqında ətraflı →</a>
     </div>
     <div class="card">
       <div class="seg" style="margin-bottom:6px"><button type="button" data-m="login" class="${mode === 'login' ? 'on' : ''}">Daxil ol</button><button type="button" data-m="register" class="${mode === 'register' ? 'on' : ''}">Şirkət qeydiyyatı</button></div>
@@ -103,9 +116,11 @@ function renderAuth(mode = 'login') {
         <label class="f">Şifrə</label><input type="password" name="password" required minlength="8" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}">
         <button class="btn pri block" style="margin-top:18px" type="submit">${mode === 'login' ? 'Daxil ol' : 'Qeydiyyatdan keç'}</button>
       </form>
+      ${mode === 'login' ? '<button type="button" class="link-btn" id="forgot" style="margin-top:14px">Şifrəni unutmusunuz?</button>' : ''}
     </div>
   </div>`;
   $$('[data-m]').forEach((b) => b.addEventListener('click', () => renderAuth(b.dataset.m)));
+  $('#forgot')?.addEventListener('click', () => renderForgot(() => renderAuth('login')));
   $('#auth-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
@@ -114,29 +129,89 @@ function renderAuth(mode = 'login') {
 }
 
 // ---------- Router ----------
-const ROUTES = { '': viewOverview, vacancies: viewVacancies, candidates: viewCandidates, matching: viewMatching, interviews: viewInterviews, assistant: viewAssistant, analytics: viewAnalytics, settings: viewSettings, ...EXT_ROUTES };
+const ROUTES = { '': viewOverview, vacancies: viewVacancies, aggregator: viewAggregator, candidates: viewCandidates, matching: viewMatching, interviews: viewInterviews, assistant: viewAssistant, analytics: viewAnalytics, settings: viewSettings, inbox: viewInbox, ...EXT_ROUTES };
+const PAGE_GUIDES = {
+  '': 'Başlamaq üçün vakansiya yaradın, sonra namizədlərin CV-lərini əlavə edin.',
+  vacancies: 'Vəzifənin adını və tələblərini yazın. Hazır mətni yoxlayıb vakansiya kimi saxlayın.',
+  aggregator: 'Yalnız rəsmi RSS/API və ya yazılı icazəsi olan mənbə əlavə edin. Gələn elanlar əvvəlcə moderasiyaya düşür.',
+  candidates: 'Vakansiyanı seçin, CV fayllarını yükləyin və nəticələri yoxlayın.',
+  matching: 'Vakansiyanı seçib uyğun namizədləri tapın. Uyğun olanları vakansiyaya əlavə edin.',
+  interviews: 'Namizədi və sual dəstini seçin. Formatı müəyyən edib linki göndərin.',
+  assistant: 'Sualınızı yazın və cavabı yoxlayın. Dəyişiklik tələb edən əməliyyatı yalnız təsdiqdən sonra edin.',
+  analytics: 'Tarix aralığını seçin və hesabatı nəzərdən keçirin.',
+  settings: 'Lazım olan parametri dəyişin, sonra yadda saxlayın.',
+  inbox: 'Məktubu seçib oxuyun. Cavab göndərməzdən əvvəl mətni və alıcını yoxlayın.',
+  assessments: 'Təsdiqlənmiş testi və namizədi seçin, sonra test linkini yaradıb göndərin.',
+  competency: 'Namizədi seçib xəritəni yaradın. Hər nəticənin əsasını təşkil edən sübutları yoxlayın.',
+  salary: 'Vakansiya və namizədi seçin. Tövsiyəni daxili əməkhaqqı məlumatları ilə müqayisə edin.',
+  references: 'Namizədin razılığını yoxlayın. Referans məlumatlarını daxil edib dəvəti göndərin.',
+  automation: 'Qaydanı seçin və aktiv etməzdən əvvəl şərtlərini yoxlayın.',
+  employees: 'İşçi profilini açın və məlumatları tamamlayın. Onboarding tapşırıqlarını mərhələlərlə qeyd edin.',
+  training: 'Material və ya işçi seçin. Təlimi paylaşmazdan əvvəl məzmunu yoxlayın.',
+  performance: 'İşçini və dövrü seçin. Nəticələri yoxlayıb inkişaf addımlarını qeyd edin.',
+  exit: 'İşçini seçib müsahibə linki yaradın. Cavabları yalnız icazəli HR üzvləri ilə paylaşın.',
+  career: 'İşçini və məqsədini seçin. İnkişaf təkliflərini rəhbərlə birlikdə nəzərdən keçirin.',
+  risk: 'Dövrü seçib siqnalları yoxlayın. Hər hansı qərardan əvvəl sübutları nəzərdən keçirin.',
+};
+function addPageGuide(view, routeName) {
+  const pageHero = $('.page-hero', view);
+  if (!pageHero) return;
+  const guide = document.createElement('aside');
+  guide.className = 'page-guide';
+  guide.setAttribute('aria-label', 'Bu səhifədə nə etməli');
+  guide.innerHTML = `<span class="page-guide-icon" aria-hidden="true">i</span><div><b>Növbəti addım</b><p>${esc(PAGE_GUIDES[routeName] || 'Məlumatları yoxlayın və əsas düymə ilə növbəti addıma keçin.')}</p></div><button class="btn sm" type="button">İlk addıma keç</button>`;
+  pageHero.after(guide);
+  $('.btn', guide).addEventListener('click', () => {
+    const target = [...view.querySelectorAll('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), .btn.pri:not([disabled]), a.btn[href]')]
+      .find((element) => element.getClientRects().length);
+    if (!target) return;
+    target.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+    target.focus({ preventScroll: true });
+  });
+}
+let routeSeq = 0;
 async function route() {
   if (!ME) return;
+  if (location.hash.startsWith('#reset=')) return boot();
+  const seq = ++routeSeq;
   const [name, ...rest] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/').map(decodeURIComponent);
-  $$('#nav a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === `#/${name}`));
-  $$('#nav .dd').forEach((d) => $('.dd-btn', d).classList.toggle('active', !!$('a.active', d)));
+  $$('#nav > a, #nav .dd-menu a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === `#/${name}`));
+  $$('#nav .dd').forEach((d) => { $('.dd-btn', d).classList.toggle('active', !!$('a.active', d)); d.classList.remove('open'); });
   document.activeElement?.blur?.();
-  refreshBell();
   const fn = ROUTES[name] || viewOverview;
-  $('#view').innerHTML = LOADER;
-  try { await fn(...rest); } catch (e) { $('#view').innerHTML = `<div class="empty"><b>Xəta</b>${esc(e.message)}</div>`; }
+  const view = $('#view');
+  view.dataset.section = ROUTES[name] ? (name || 'overview') : 'overview';
+  view.classList.remove('enter');
+  view.innerHTML = LOADER;
   window.scrollTo(0, 0);
+  try { await fn(...rest); } catch (e) { if (seq === routeSeq) view.innerHTML = `<div class="empty"><b>Xəta</b>${esc(e.message)}</div>`; }
+  if (seq !== routeSeq) return; // istifadəçi artıq başqa səhifəyə keçib
+  addPageGuide(view, name);
+  void view.offsetWidth;
+  view.classList.add('enter');
+  countUp(view);
 }
-window.addEventListener('hashchange', route);
+// Başqa səhifəyə keçəndə açıq pəncərələr bağlanır (səhifə yeniləməsində isə qalır)
+window.addEventListener('hashchange', () => { $$('.modal-bg').forEach((m) => m.remove()); route(); });
 
+let shellBound = false;
 async function boot() {
-  try { ME = await api('me'); } catch { ME = null; return renderAuth(); }
+  const reset = location.hash.match(/^#reset=([A-Za-z0-9_-]{20,})$/)?.[1];
+  if (reset) return renderReset(reset, boot);
+  try { ME = null; ME = await api('me'); } catch { ME = null; return renderAuth(location.hash === '#register' ? 'register' : 'login'); }
+  if (location.hash === '#register') history.replaceState(null, '', '#/');
+  if (!shellBound) { bindShell(); shellBound = true; }
   $('#topbar').classList.remove('hidden');
   $('#user-name').textContent = `${ME.user.name} · ${ME.company.name}`;
+  $('#user-name-m').textContent = `${ME.user.name} · ${ME.company.name}`;
   $('#credits').textContent = `${ME.company.credits} kredit`;
+  $('#aggregator-nav').style.display = ME.user.role === 'owner' ? '' : 'none';
+  startLive();
   route();
 }
-$('#logout').addEventListener('click', async () => { await api('auth/logout', { method: 'POST' }); ME = null; renderAuth(); });
+const logout = async () => { stopLive(); await api('auth/logout', { method: 'POST' }); ME = null; document.body.classList.remove('nav-open'); $('#nav-scrim').classList.add('hidden'); renderAuth(); };
+$('#logout').addEventListener('click', logout);
+$('#logout-m').addEventListener('click', logout);
 
 const canEdit = () => ME?.user?.role !== 'viewer';
 
@@ -194,7 +269,7 @@ async function viewOverview() {
 async function viewVacancies(openId) {
   const [vacs, templates] = await Promise.all([api('vacancies'), api('vacancies/templates')]);
   $('#view').innerHTML = `
-  ${hero('✍️', 'AI Job Description Generator', 'Vakansiya <span class="grad">generatoru</span>', 'Vəzifə adını yazın — AI öhdəlikləri, tələbləri, kompetensiyaları 3 dildə hazırlasın. Əməkhaqqı yalnız daxili məlumatdan hesablanır.')}
+  ${hero('✍️', 'AI Job Description Generator', 'Vakansiya <span class="grad">generatoru</span>', 'Vəzifə adını yazın — AI öhdəlikləri, tələbləri, kompetensiyaları 3 dildə hazırlasın. Əməkhaqqı yalnız daxili məlumatdan hesablanır.', ME.user.role === 'owner' ? '<a class="btn" href="#/aggregator">Xarici mənbələrə bax →</a>' : '')}
   <div class="grid-tool">
     <div class="card">
       <h2><span class="ic">⚙️</span>Əsas məlumatlar</h2>
@@ -235,6 +310,112 @@ async function viewVacancies(openId) {
   $('#new-vac').addEventListener('click', () => vacancyEditor({}));
   $$('[data-vac]').forEach((tr) => tr.addEventListener('click', () => vacancyDetail(tr.dataset.vac)));
   if (openId && vacs.some((v) => v.id === openId)) vacancyDetail(openId);
+}
+
+async function viewAggregator() {
+  if (ME.user.role !== 'owner') {
+    $('#view').innerHTML = '<div class="empty"><b>İcazə yoxdur</b>Vakansiya mənbələrini yalnız şirkət sahibi idarə edə bilər.</div>';
+    return;
+  }
+  const data = await api('aggregator');
+  const fieldMap = {
+    id: 'id', title: 'title', employer: 'company', location: 'location', employment_type: 'employment_type',
+    description: 'description', url: 'url', published_at: 'published_at', salary_min: 'salary_min',
+    salary_max: 'salary_max', currency: 'currency',
+  };
+  $('#view').innerHTML = `
+  ${hero('↗', 'Authorized feeds · review before publish', 'Vakansiya <span class="grad">aqreqatoru</span>', 'Rəsmi RSS/Atom və ya icazəli JSON API axınlarını əlavə edin. İdxal olunan elanlar ictimai lentə çıxmazdan əvvəl təsdiqlənir.')}
+  <div class="notice" style="margin-bottom:18px"><b>Mənbə hüquqları</b><br>robots.txt-də icazə olması kontenti yenidən dərc etmək hüququ demək deyil. Yalnız rəsmi RSS/API və ya yazılı icazə ilə qoşun. CAPTCHA, login və anti-bot məhdudiyyətləri keçilmir. API açarının dəyərini yox, yalnız serverdəki env dəyişəninin adını qeyd edin. LinkedIn mənbə kimi qoşulmur.<br><span class="small">Partnyor serverləri elanları <code>POST /api/v1/jobs</code> ilə göndərə bilər; onlar moderasiyaya düşür və icazə sübutu yoxlanmalıdır. Mərkəzi Reedup lenti üçün ayrılmış inteqrasiya şirkətinin API açarı ilə <code>GET /api/v1/jobs</code> çağırın; açarı brauzerdə saxlamayın.</span></div>
+  <div class="grid-4">
+    <div class="kpi"><small>Moderasiya gözləyir</small><b>${data.counts.pending}</b><span>təsdiq olunmamış elan</span></div>
+    <div class="kpi"><small>İctimai lentdə</small><b>${data.counts.approved}</b><span>aktiv elan</span></div>
+    <div class="kpi"><small>Mənbələr</small><b>${data.sources.length}</b><span>${data.sources.filter((s) => s.enabled).length} aktiv</span></div>
+    <div class="kpi"><small>İcazə</small><b>${data.sources.filter((s) => s.rights_confirmed).length}</b><span>təsdiq qeydi olan mənbə</span></div>
+  </div>
+  <div class="grid-tool" style="margin-top:20px">
+    <section class="card">
+      <h2><span class="ic">🔌</span>Rəsmi axın qoş</h2>
+      <p class="small muted">Mənbə domeni əvvəlcədən məhdudlaşdırılıb. Feed URL-si həmin domenin HTTPS ünvanı olmalıdır. Təsdiqiniz olmadan kollektor işləmir.</p>
+      <form id="agg-source-form">
+        <label class="f">Vakansiya saytı</label>
+        <select name="source_key" required><option value="">Mənbə seçin</option>${data.catalog.map((s) => `<option value="${esc(s.key)}">${esc(s.name)} — ${esc(s.website)}</option>`).join('')}</select>
+        <label class="f">Rəsmi feed/API URL</label><input type="url" name="feed_url" required placeholder="https://boss.az/feed.xml">
+        <div class="grid-2"><div><label class="f">Format</label><select name="feed_format"><option value="rss">RSS</option><option value="atom">Atom</option><option value="json">JSON API</option></select></div>
+        <div><label class="f">Yoxlama intervalı (dəqiqə)</label><input type="number" name="poll_interval_min" min="15" max="1440" value="360" required></div></div>
+        <label class="f">İstifadə şərtləri / icazə səhifəsi</label><input type="url" name="terms_url" required placeholder="https://boss.az/terms">
+        <label class="f">İcazə əsası</label><select name="rights_basis" required><option value="official_rss">Rəsmi RSS şərtləri icazə verir</option><option value="official_api">Rəsmi API müqaviləsi</option><option value="written_permission">Yazılı tərəfdaşlıq/icazə</option></select>
+        <label class="f">İcazə qeydi (məs: müqavilə/şərtin bölməsi)</label><textarea name="rights_note" required minlength="12" maxlength="1000" placeholder="İcazəni təsdiqləyən qeyd və ya müqavilə istinadı"></textarea>
+        <details style="margin-top:10px"><summary class="small">JSON API konfiqurasiyası</summary>
+          <label class="f">API açarı üçün env dəyişəninin adı</label><input name="api_key_env" maxlength="80" placeholder="JOB_FEED_BOSS_API_TOKEN">
+          <label class="f">JSON sahə xəritəsi</label><textarea name="field_map" style="min-height:110px">${esc(JSON.stringify(fieldMap, null, 2))}</textarea>
+          <p class="small muted">API cavabı array, jobs, items və ya data.jobs/data.items olmalıdır. Sirr dəyərini bu formaya yazmayın.</p>
+        </details>
+        <label class="check"><input type="checkbox" name="enabled"> Yadda saxladıqdan sonra kollektor aktiv olsun</label>
+        <label class="check"><input type="checkbox" name="rights_confirmed" required> Bu axını götürmək və seçilmiş sahələri Reedup-da göstərmək üçün icazəm var.</label>
+        <div class="row" style="margin-top:14px"><button class="btn pri" id="agg-source-save" type="submit">Mənbəni əlavə et</button><button class="btn hidden" id="agg-source-cancel" type="button">Dəyişikliyi ləğv et</button></div>
+      </form>
+    </section>
+    <section class="card">
+      <h2><span class="ic">📡</span>Mənbə vəziyyəti</h2>
+      ${data.sources.length ? `<div class="stack">${data.sources.map((s) => `<div class="list-item" style="align-items:flex-start"><span><b>${esc(s.name)}</b> <span class="badge ${s.enabled ? 'g' : 'y'}">${s.enabled ? 'aktiv' : 'dayandırılıb'}</span><br><span class="small muted">${esc(s.feed_format.toUpperCase())} · ${s.linked_jobs} elan · son yoxlama: ${fmtDate(s.last_attempt_at)}</span>${s.last_error ? `<br><span class="small" style="color:var(--red,#c45b64)">${esc(s.last_error)}</span>` : ''}</span><span class="row"><button class="btn sm" type="button" data-edit-source="${esc(s.id)}">Düzəliş</button><button class="btn sm" type="button" data-run-source="${esc(s.id)}" ${s.enabled ? '' : 'disabled'}>İndi yoxla</button>${s.enabled ? `<button class="btn sm danger" type="button" data-disable-source="${esc(s.id)}">Dayandır</button>` : ''}</span></div>`).join('')}</div>` : '<div class="empty"><b>Hələ mənbə yoxdur</b>Yalnız icazəli RSS/API axınını əlavə edin.</div>'}
+      ${data.runs.length ? `<h3 style="margin-top:22px">Son icralar</h3><div class="table-wrap"><table><thead><tr><th>Mənbə</th><th>Nəticə</th><th>Vaxt</th></tr></thead><tbody>${data.runs.slice(0, 8).map((r) => `<tr><td>${esc(r.source_key)}</td><td><span class="badge ${r.status === 'succeeded' ? 'g' : r.status === 'failed' ? 'r' : ''}">${esc(r.status)}</span> ${r.imported_count} yeni · ${r.updated_count} yeniləndi</td><td>${fmtDate(r.started_at)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    </section>
+  </div>
+  <section class="card" style="margin-top:20px">
+    <div class="row between"><h2 style="margin:0"><span class="ic">🛡️</span>Moderasiya növbəsi</h2><span class="badge y">${data.counts.pending} gözləyir</span></div>
+    ${data.jobs.length ? `<div class="table-wrap" style="margin-top:14px"><table><thead><tr><th>Vakansiya</th><th>Yer</th><th>Mənbə və icazə</th><th>Tarix</th><th>Əməl</th></tr></thead><tbody>${data.jobs.map((j) => `<tr><td><b>${esc(j.title)}</b><br><span class="small muted">${esc(j.employer || '')}</span></td><td>${esc(j.location || '—')}</td><td>${j.source_url ? `<a href="${esc(j.source_url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(j.source_name || 'Aç')}</a>` : esc(j.source_name || '—')}${j.terms_url ? `<br><a href="${esc(j.terms_url)}" target="_blank" rel="noopener noreferrer nofollow">İcazə şərtləri</a>` : ''}${j.rights_note ? `<br><span class="small muted">${esc(j.rights_note)}</span>` : ''}</td><td>${fmtDate(j.published_at)}</td><td><span class="row"><button class="btn sm pri" type="button" data-moderate="${esc(j.id)}" data-status="approved">Təsdiqlə</button><button class="btn sm danger" type="button" data-moderate="${esc(j.id)}" data-status="rejected">Rədd et</button></span></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><b>Gözləyən elan yoxdur</b>Yeni mənbədən və ya partnyor API-dən gələn elanlar burada görünəcək.</div>'}
+  </section>`;
+  $('#view').insertAdjacentHTML('beforeend', `
+  <section class="card" style="margin-top:20px">
+    <div class="row between"><h2 style="margin:0"><span class="ic">✓</span>İctimai lentdəki elanlar</h2><span class="badge g">${data.approvedJobs.length} təsdiqlənib</span></div>
+    ${data.approvedJobs.length ? `<div class="table-wrap" style="margin-top:14px"><table><thead><tr><th>Vakansiya</th><th>Yer</th><th>Mənbə</th><th>Tarix</th><th></th></tr></thead><tbody>${data.approvedJobs.map((j) => `<tr><td><b>${esc(j.title)}</b><br><span class="small muted">${esc(j.employer || '')}</span></td><td>${esc(j.location || '—')}</td><td>${j.source_url ? `<a href="${esc(j.source_url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(j.source_name || 'Aç')}</a>` : esc(j.source_name || '—')}</td><td>${fmtDate(j.published_at)}</td><td><button class="btn sm danger" type="button" data-moderate="${esc(j.id)}" data-status="removed">Lentdən çıxar</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><b>İctimai elan yoxdur</b>Təsdiqlənmiş vakansiyalar burada görünəcək.</div>'}
+  </section>`);
+
+  const form = $('#agg-source-form');
+  const saveButton = $('#agg-source-save');
+  const cancelButton = $('#agg-source-cancel');
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const body = Object.fromEntries(new FormData(form));
+    body.enabled = form.elements.enabled.checked;
+    body.rights_confirmed = form.elements.rights_confirmed.checked;
+    try { body.field_map = JSON.parse(body.field_map || '{}'); } catch { toast('JSON sahə xəritəsi düzgün deyil', true); return; }
+    const editingId = form.dataset.sourceId;
+    busy(event.submitter, async () => {
+      await api(editingId ? `aggregator/sources/${editingId}` : 'aggregator/sources', { method: editingId ? 'PUT' : 'POST', body });
+      toast(editingId ? 'Mənbə yeniləndi' : 'Mənbə əlavə edildi');
+      route();
+    });
+  });
+  cancelButton.addEventListener('click', () => route());
+  $$('[data-edit-source]').forEach((button) => button.addEventListener('click', () => {
+    const source = data.sources.find((item) => item.id === button.dataset.editSource);
+    if (!source) return;
+    form.dataset.sourceId = source.id;
+    for (const key of ['source_key', 'feed_url', 'feed_format', 'terms_url', 'rights_basis', 'rights_note', 'poll_interval_min', 'api_key_env']) {
+      form.elements[key].value = source[key] ?? '';
+    }
+    form.elements.field_map.value = JSON.stringify(source.field_map, null, 2);
+    form.elements.enabled.checked = source.enabled;
+    form.elements.rights_confirmed.checked = source.rights_confirmed;
+    saveButton.textContent = 'Dəyişiklikləri saxla';
+    cancelButton.classList.remove('hidden');
+    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
+  $$('[data-run-source]').forEach((button) => button.addEventListener('click', () => busy(button, async () => {
+    const result = await api(`aggregator/sources/${button.dataset.runSource}/run`, { method: 'POST' });
+    toast(`Axın yoxlanıldı: ${result.imported} yeni, ${result.updated} yeniləndi, ${result.skipped} ötürüldü`);
+    route();
+  })));
+  $$('[data-disable-source]').forEach((button) => button.addEventListener('click', () => {
+    if (!confirm('Mənbə dayandırılacaq və onun elanları ictimai lentdən çıxacaq. Davam edilsin?')) return;
+    busy(button, async () => { await api(`aggregator/sources/${button.dataset.disableSource}`, { method: 'DELETE' }); toast('Mənbə dayandırıldı'); route(); });
+  }));
+  $$('[data-moderate]').forEach((button) => button.addEventListener('click', () => busy(button, async () => {
+    await api(`aggregator/jobs/${button.dataset.moderate}/moderation`, { method: 'PUT', body: { status: button.dataset.status } });
+    toast(button.dataset.status === 'approved' ? 'Elan ictimai lentə əlavə edildi' : button.dataset.status === 'removed' ? 'Elan lentdən çıxarıldı' : 'Elan rədd edildi');
+    route();
+  })));
 }
 
 function renderJD(jd, input) {
@@ -308,8 +489,10 @@ async function vacancyDetail(vid) {
 }
 
 // ---------- CV analizi ----------
-async function viewCandidates() {
+async function viewCandidates(openId) {
   const [vacs, cands] = await Promise.all([api('vacancies?status=open'), api('candidates')]);
+  // Bildirişdən gələn link (#/candidates/<id>) namizəd kartını birbaşa açır
+  if (openId) setTimeout(() => candidateDetail(openId).catch((e) => toast(e.message, true)), 0);
   $('#view').innerHTML = `
   ${hero('📄', 'AI CV Scoring & Analysis', 'CV <span class="grad">analizi</span>', 'PDF, DOC, DOCX — avtomatik strukturlaşdırma, dublikat aşkarlama və vakansiyaya 100 ballıq uyğunluq.')}
   <div class="grid-tool">
@@ -360,9 +543,42 @@ async function viewCandidates() {
     if (!input.files.length) return toast('Fayl seçin', true);
     const fd = new FormData(e.target);
     fd.set('source', source);
+    const files = [...input.files];
+    // Fayllar 4-lük qruplarla göndərilir: hər sorğu qısa olur (server vaxt limitinə düşmür) və irəliləyiş görünür
+    const BATCH = 4;
     busy(e.submitter, async () => {
-      const { results } = await api('candidates/upload', { method: 'POST', form: fd });
-      $('#up-result').innerHTML = `<h2><span class="ic">✓</span>Nəticələr</h2><div class="stack">${results.map((r) => `
+      const results = [];
+      const t0 = Date.now();
+      const draw = () => {
+        const done = results.length;
+        const pct = Math.round((done / files.length) * 100);
+        const left = done ? Math.round(((Date.now() - t0) / done) * (files.length - done) / 1000) : null;
+        $('#up-result').innerHTML = `<h2><span class="ic">⏳</span>Emal olunur</h2>
+          <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${files.length}" aria-valuenow="${done}">
+            <div class="ptop"><span>CV oxunur və qiymətləndirilir</span><b>${done} / ${files.length}</b></div>
+            <div class="pbar"><i style="width:${pct}%"></i></div>
+            <div class="muted small">${left != null && done < files.length ? `Təxminən ${left} san qalıb` : 'Başlayır…'}</div>
+          </div>`;
+      };
+      draw();
+      for (let i = 0; i < files.length; i += BATCH) {
+        const part = new FormData();
+        for (const [k, v] of fd.entries()) if (k !== 'files') part.append(k, v);
+        files.slice(i, i + BATCH).forEach((f) => part.append('files', f, f.name));
+        try {
+          const r = await api('candidates/upload', { method: 'POST', form: part });
+          results.push(...r.results);
+          // Kredit/limit bitibsə qalan qrupları göndərmirik
+          if (r.results.some((x) => !x.ok && /kredit|limit|konfiqurasiya/i.test(x.error || ''))) {
+            files.slice(i + BATCH).forEach((f) => results.push({ file: f.name, ok: false, error: 'Göndərilmədi: kredit və ya limit bitib' }));
+            break;
+          }
+        } catch (err) {
+          files.slice(i, i + BATCH).forEach((f) => results.push({ file: f.name, ok: false, error: err.message }));
+        }
+        draw();
+      }
+      $('#up-result').innerHTML = `<h2><span class="ic">✓</span>Nəticələr <span class="badge g">${results.filter((r) => r.ok).length}/${results.length}</span></h2><div class="stack">${results.map((r) => `
         <div class="list-item">${r.ok ? ring(r.score, 'sm') : ''}<div style="flex:1"><b>${esc(r.full_name || r.file)}</b><br><span class="muted small">${esc(r.file)}</span>
         ${r.duplicate ? `<br><span class="badge y">${r.duplicate.type === 'same_file' ? 'Eyni fayl artıq bazadadır' : 'Eyni şəxs (e-poçt/telefon) artıq bazadadır'}</span>` : ''}
         ${r.ok ? '' : `<br><span class="badge r">${esc(r.error)}</span>`}</div>${r.ok ? `<button class="btn sm" data-open="${esc(r.candidate_id)}">Bax</button>` : ''}</div>`).join('')}</div>${disclaimer()}`;
@@ -372,11 +588,33 @@ async function viewCandidates() {
   });
 }
 
+// Azərbaycan nömrəsini beynəlxalq formata salır: 050 123 45 67 → 994501234567
+function intlPhone(raw) {
+  let d = String(raw || '').replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.length === 10 && d.startsWith('0')) d = '994' + d.slice(1);
+  else if (d.length === 9) d = '994' + d;
+  return d.length >= 11 && d.length <= 15 ? d : null;
+}
+
+// Namizədlə sürətli əlaqə: WhatsApp (hazır salamlama ilə), zəng, e-poçt
+function contactBar(c) {
+  const ph = intlPhone(c.phone);
+  const first = String(c.full_name || '').trim().split(/\s+/)[0] || '';
+  const hello = `Salam${first ? ', ' + first : ''}! ${ME?.company?.name || ''} HR komandasından yazırıq. Müraciətiniz barədə danışmaq istərdik.`.replace(/\s+/g, ' ');
+  const wa = ph ? `<a class="btn sm wa" href="https://wa.me/${ph}?text=${encodeURIComponent(hello)}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.3-.4.8-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3Z"/></svg>WhatsApp-a yaz</a>` : '';
+  const tel = ph ? `<a class="btn sm" href="tel:+${ph}">📞 Zəng et</a>` : '';
+  const mail = c.email ? `<a class="btn sm" href="mailto:${esc(c.email)}">✉ E-poçt</a>` : '';
+  if (!wa && !mail) return '';
+  return `<div class="row contact-bar">${wa}${tel}${mail}${ph ? '' : '<span class="muted small">Telefon nömrəsi yoxdur və ya səhvdir</span>'}</div>`;
+}
+
 async function candidateDetail(cid, vacancyId = null) {
   const [c, vacs] = await Promise.all([api(`candidates/${cid}`), api('vacancies')]);
   const p = c.profile || {};
   const m = modal(`
     <div class="modal-head"><div><h2>${esc(c.full_name || 'Namizəd')}</h2><span class="muted small">${esc(p.headline || '')} · ${esc(c.email || '')} · ${esc(c.phone || '')}</span></div><button class="x" data-close>×</button></div>
+    ${contactBar(c)}
     ${c.duplicate_of ? '<div class="notice">Bu namizəd bazada artıq mövcud olan profilin dublikatı ola bilər.</div>' : ''}
     <div class="grid-2">
       <div><h3>Xülasə</h3><p class="small">${esc(p.summary || '—')}</p>
@@ -395,6 +633,7 @@ async function candidateDetail(cid, vacancyId = null) {
     <div id="cd-scores" class="stack" style="margin-top:12px">${c.scores.map((s) => `<div class="list-item"><span>${esc(s.vacancy_title)}</span><span class="row">${scoreBadge(s.score)}<button class="btn sm" data-score="${esc(s.id)}">Hesabat</button></span></div>`).join('')}</div>
     <div id="cd-score-detail"></div>
     <div id="cd-p2"></div>
+    <div id="cd-mail"></div>
     <h3>Məlumat və razılıq</h3>
     <label class="check"><input type="checkbox" id="cd-consent" ${c.consent_matching ? 'checked' : ''} ${canEdit() ? '' : 'disabled'}> Digər vakansiyalara uyğunlaşdırma razılığı</label>
     <div class="row" style="margin-top:12px"><button class="btn danger sm" id="cd-del" ${canEdit() ? '' : 'disabled'}>Namizədin bütün məlumatlarını sil</button></div>`);
@@ -417,6 +656,7 @@ async function candidateDetail(cid, vacancyId = null) {
   });
   if (c.scores[0]) showScore(c.scores.find((s) => s.vacancy_id === vacancyId)?.id || c.scores[0].id);
   candidateP2($('#cd-p2', m), c, vacs, () => $('#cd-vac', m).value);
+  candidateMail($('#cd-mail', m), c, () => $('#cd-vac', m).value).catch(() => {});
 }
 
 // ---------- Uyğunlaşdırma ----------
@@ -452,8 +692,9 @@ async function viewMatching(preselect) {
 // ---------- AI müsahibə ----------
 async function viewInterviews(preVacancy) {
   const [vacs, sets, ivs, cands] = await Promise.all([api('vacancies'), api('question-sets'), api('interviews'), api('candidates')]);
+  const defaultMeeting = new Date(Date.now() + 60 * 60000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   $('#view').innerHTML = `
-  ${hero('💬', 'AI Interview Center', 'AI <span class="grad">müsahibə</span>', 'Yazılı, səsli və ya video format: sualları yaradın, redaktə edin, namizədə link göndərin — cavablar mətnə çevrilir, məzmun üzrə qiymətləndirilir və hesabat ATS-ə yazılır.')}
+  ${hero('💬', 'AI Interview Center', 'AI <span class="grad">müsahibə</span>', 'Yazılı, səsli, video və WhatsApp formatı: sualları yaradın, namizədə dəvət linki göndərin, cavabları məzmun üzrə qiymətləndirib hesabatı ATS-də izləyin.')}
   <div class="grid-tool">
     <div class="card"><h2><span class="ic">❓</span>Sual generatoru</h2>
       <label class="f">Vakansiya</label><select id="qg-vac"><option value="">— vəzifə adı ilə —</option>${vacs.map((v) => `<option value="${esc(v.id)}" ${v.id === preVacancy ? 'selected' : ''}>${esc(v.title)}</option>`).join('')}</select>
@@ -469,9 +710,10 @@ async function viewInterviews(preVacancy) {
     <div class="card"><h2><span class="ic">🔗</span>Müsahibə linki yarat</h2>
       <label class="f">Namizəd</label><select id="iv-cand">${cands.filter((c) => c.parse_status === 'ok').map((c) => `<option value="${esc(c.id)}">${esc(c.full_name || c.email || c.id)}</option>`).join('')}</select>
       <label class="f">Sual dəsti</label><select id="iv-qs">${sets.map((s) => `<option value="${esc(s.id)}" data-vac="${esc(s.vacancy_id || '')}">${esc(s.title)} (${s.count})</option>`).join('')}</select>
-      <label class="f">Format</label><div class="seg" id="iv-mode"><button type="button" class="on" data-mode="text">✍️ Yazılı</button><button type="button" data-mode="voice">🎙️ Səsli</button><button type="button" data-mode="video">🎥 Video</button></div>
+      <label class="f">Format</label><div class="seg" id="iv-mode"><button type="button" class="on" data-mode="text">✍️ Yazılı</button><button type="button" data-mode="voice">🎙️ Səsli</button><button type="button" data-mode="video">🎥 Async video</button><button type="button" data-mode="live" ${ME.livekit_available ? '' : 'disabled title="LiveKit secrets konfiqurasiya edilməyib"'}>📹 Canlı video</button><button type="button" data-mode="whatsapp">WhatsApp</button></div>
       <div id="iv-media-opts" class="grid-2 hidden"><div><label class="f">Cavab limiti (saniyə)</label><input type="number" id="iv-ans" min="30" max="600" value="180"></div><div><label class="f">Dəqiqləşdirici suallar (maks.)</label><input type="number" id="iv-fu" min="0" max="5" value="2"></div></div>
-      <p class="muted small hidden" id="iv-media-note">Səs mətnə çevrilir və yalnız cavabın məzmunu təhlil olunur — aksent, ton və emosiya qiymətləndirilmir. Video AI-yə göndərilmir, yalnız HR baxa bilər və ${esc(String(ME.media_retention_days || 90))} gündən sonra silinir.</p>
+      <div id="iv-live-opts" class="grid-2 hidden"><div><label class="f">Görüş vaxtı</label><input type="datetime-local" id="iv-scheduled" value="${defaultMeeting}"></div><div><label class="f">Müddət (dəqiqə)</label><input type="number" id="iv-duration" min="15" max="180" value="30"></div></div>
+      <p class="muted small hidden" id="iv-media-note"></p>
       <div class="grid-2"><div><label class="f">Etibarlılıq (gün)</label><input type="number" id="iv-exp" min="1" max="30" value="7"></div><div><label class="f">Vaxt limiti (dəq, istəyə bağlı)</label><input type="number" id="iv-limit" min="5" max="240" placeholder="—"></div></div>
       <button class="btn pri block" style="margin-top:18px" id="iv-create" ${canEdit() && sets.length && cands.length ? '' : 'disabled'}>Link yarat <span id="iv-cost"></span></button>
       <div id="iv-link"></div>
@@ -482,7 +724,7 @@ async function viewInterviews(preVacancy) {
   </div>
   <div class="card" style="margin-top:20px"><h2><span class="ic">🗂️</span>Müsahibələr</h2>
     ${ivs.length ? `<div class="table-wrap"><table><thead><tr><th>Namizəd</th><th>Vakansiya</th><th>Format</th><th>Status</th><th>Ümumi bal</th><th>Tövsiyə</th><th>Tarix</th></tr></thead><tbody>
-      ${ivs.map((i) => `<tr class="click" data-iv="${esc(i.id)}"><td><b>${esc(i.candidate_name || '—')}</b></td><td>${esc(i.vacancy_title || '—')}</td><td>${({ text: '✍️ Yazılı', voice: '🎙️ Səsli', video: '🎥 Video' })[i.mode] || '✍️ Yazılı'}</td><td><span class="badge ${i.status === 'completed' ? 'g' : i.status === 'expired' || i.status === 'cancelled' ? 'r' : 'b'}">${esc(i.status)}</span></td><td>${scoreBadge(i.overall)}</td><td>${i.recommendation ? `<span class="badge ${REC[i.recommendation][1]}">${REC[i.recommendation][0]}</span>` : '—'}</td><td>${fmtDate(i.completed_at || i.created_at)}</td></tr>`).join('')}
+      ${ivs.map((i) => `<tr class="click" data-iv="${esc(i.id)}"><td><b>${esc(i.candidate_name || '—')}</b></td><td>${esc(i.vacancy_title || '—')}</td><td>${({ text: '✍️ Yazılı', voice: '🎙️ Səsli', video: '🎥 Async video', live: '📹 Canlı', whatsapp: 'WhatsApp' })[i.mode] || '✍️ Yazılı'}</td><td><span class="badge ${i.mode === 'live' ? (i.meeting_status === 'completed' ? 'g' : i.meeting_status === 'cancelled' || i.meeting_status === 'missed' ? 'r' : 'b') : i.status === 'completed' ? 'g' : i.status === 'expired' || i.status === 'cancelled' ? 'r' : 'b'}">${esc(i.mode === 'live' ? i.meeting_status : i.status)}</span></td><td>${scoreBadge(i.overall)}</td><td>${i.recommendation ? `<span class="badge ${REC[i.recommendation][1]}">${REC[i.recommendation][0]}</span>` : '—'}</td><td>${fmtDate(i.scheduled_at || i.completed_at || i.created_at)}</td></tr>`).join('')}
     </tbody></table></div>` : '<div class="empty"><b>Hələ müsahibə yoxdur</b></div>'}
   </div>`;
 
@@ -500,12 +742,21 @@ async function viewInterviews(preVacancy) {
   let mode = 'text';
   $$('#iv-mode button').forEach((b) => b.addEventListener('click', () => {
     $$('#iv-mode button').forEach((x) => x.classList.remove('on')); b.classList.add('on'); mode = b.dataset.mode;
-    $('#iv-media-opts').classList.toggle('hidden', mode === 'text'); $('#iv-media-note').classList.toggle('hidden', mode === 'text');
-    $('#iv-cost').innerHTML = mode === 'text' ? '' : cost(`${mode}_interview`);
+    $('#iv-media-opts').classList.toggle('hidden', !['voice', 'video'].includes(mode));
+    $('#iv-live-opts').classList.toggle('hidden', mode !== 'live');
+    $('#iv-media-note').classList.toggle('hidden', mode === 'text');
+    $('#iv-media-note').textContent = mode === 'whatsapp'
+      ? 'Namizəd WhatsApp söhbətini özü başladır. Razılıq ilk mesajda alınır; AI yalnız cavab məzmununu qiymətləndirir.'
+      : mode === 'live'
+        ? 'Canlı görüş qeydə alınmır. İştirak linki namizədə e-poçt qaralaması ilə göndərilə bilər; LiveKit istifadəsi ayrıca hesablanır.'
+        : `Səs mətnə çevrilir və yalnız cavabın məzmunu təhlil olunur — aksent, ton və emosiya qiymətləndirilmir. Video AI-yə göndərilmir, yalnız HR baxa bilər və ${esc(String(ME.media_retention_days || 90))} gündən sonra silinir.`;
+    $('#iv-cost').innerHTML = mode === 'text' || mode === 'live' ? '' : cost(`${mode}_interview`);
   }));
   $('#iv-create').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     const opt = $('#iv-qs').selectedOptions[0];
-    const out = await api('interviews', { method: 'POST', body: { candidate_id: $('#iv-cand').value, question_set_id: opt.value, vacancy_id: opt.dataset.vac || undefined, expires_days: Number($('#iv-exp').value), time_limit_min: Number($('#iv-limit').value) || null, mode, answer_limit_sec: mode === 'text' ? null : Number($('#iv-ans').value) || 180, max_followups: mode === 'text' ? 0 : Number($('#iv-fu').value) || 0 } });
+    const scheduled = mode === 'live' ? new Date($('#iv-scheduled').value) : null;
+    if (mode === 'live' && (!scheduled || !Number.isFinite(scheduled.getTime()))) return toast('Görüş vaxtını seçin', true);
+    const out = await api('interviews', { method: 'POST', body: { candidate_id: $('#iv-cand').value, question_set_id: opt.value, vacancy_id: opt.dataset.vac || undefined, expires_days: Number($('#iv-exp').value), time_limit_min: Number($('#iv-limit').value) || null, mode, answer_limit_sec: mode === 'text' || mode === 'whatsapp' || mode === 'live' ? null : Number($('#iv-ans').value) || 180, max_followups: mode === 'text' || mode === 'whatsapp' || mode === 'live' ? 0 : Number($('#iv-fu').value) || 0, scheduled_at: scheduled?.toISOString(), duration_min: mode === 'live' ? Number($('#iv-duration').value) : undefined } });
     showInviteBox(out);
   }));
   if (preVacancy && ivs.some((i) => i.id === preVacancy)) interviewDetail(preVacancy);
@@ -513,14 +764,21 @@ async function viewInterviews(preVacancy) {
 
 function showInviteBox(out) {
   const iv = out.interview;
-  $('#iv-link').innerHTML = `<div class="notice g" style="margin-top:14px"><b>Link hazırdır</b> (${fmtDate(iv.expires_at)} tarixinədək etibarlıdır)<br><input type="text" readonly value="${esc(out.link)}" id="iv-url" style="margin-top:8px"></div>
+  const liveDetails = iv.mode === 'live' ? `<br>Görüş: ${new Date(iv.scheduled_at).toLocaleString('az-AZ', { dateStyle: 'medium', timeStyle: 'short' })} · ${iv.meeting_duration_min} dəqiqə` : '';
+  $('#iv-link').innerHTML = `<div class="notice g" style="margin-top:14px"><b>Link hazırdır</b> (${fmtDate(iv.expires_at)} tarixinədək etibarlıdır)${liveDetails}<br><input type="text" readonly value="${esc(out.link)}" id="iv-url" style="margin-top:8px"></div>
+    ${iv.mode === 'whatsapp' ? out.whatsapp_link
+      ? `<div class="notice" style="margin-top:10px"><b>WhatsApp söhbət linki</b><br><a href="${esc(out.whatsapp_link)}" target="_blank" rel="noopener">WhatsApp-da aç</a><input type="text" readonly value="${esc(out.whatsapp_link)}" id="iv-wa-url" style="margin-top:8px"><button class="btn sm" id="iv-wa-copy" style="margin-top:8px">WhatsApp linkini kopyala</button></div>`
+      : '<div class="notice" style="margin-top:10px">WhatsApp bağlantısı hazır deyil. Railway secrets-də META_WA_BUSINESS_NUMBER və WhatsApp Cloud API dəyişənlərini qurun.</div>'
+      : ''}
     <div class="row" style="margin-top:10px"><button class="btn sm" id="iv-copy">Linki kopyala</button><button class="btn sm" id="iv-draft">Dəvət məktubu hazırla ${cost('email_draft')}</button></div><div id="iv-mail"></div>`;
   $('#iv-copy').addEventListener('click', async () => { await navigator.clipboard.writeText(out.link); toast('Kopyalandı'); });
+  $('#iv-wa-copy')?.addEventListener('click', async () => { await navigator.clipboard.writeText(out.whatsapp_link); toast('WhatsApp linki kopyalandı'); });
   $('#iv-draft').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     const d = await api('email/draft', { method: 'POST', body: { kind: 'interview_invite', candidate_id: iv.candidate_id, vacancy_id: iv.vacancy_id, link: out.link } });
-    $('#iv-mail').innerHTML = `<label class="f">Mövzu</label><input type="text" id="m-sub" value="${esc(d.subject)}"><label class="f">Mətn (${esc(iv.candidate_email || 'e-poçt yoxdur')})</label><textarea id="m-body" style="min-height:180px">${esc(d.body)}</textarea>
+    const body = iv.mode === 'live' ? `${d.body}\n\nGörüş vaxtı: ${new Date(iv.scheduled_at).toLocaleString('az-AZ', { dateStyle: 'medium', timeStyle: 'short' })}\nMüddət: ${iv.meeting_duration_min} dəqiqə` : d.body;
+    $('#iv-mail').innerHTML = `<label class="f">Mövzu</label><input type="text" id="m-sub" value="${esc(d.subject)}"><label class="f">Mətn (${esc(iv.candidate_email || 'e-poçt yoxdur')})</label><textarea id="m-body" style="min-height:180px">${esc(body)}</textarea>
       <button class="btn pri block" style="margin-top:12px" id="m-send" ${ME.smtp && iv.candidate_email ? '' : 'disabled'}>Təsdiqlə və göndər</button>${ME.smtp ? '' : '<p class="muted small">SMTP qoşulmayıb — mətni kopyalayıb özünüz göndərin.</p>'}`;
-    $('#m-send')?.addEventListener('click', (ev) => busy(ev.currentTarget, async () => { await api('email/send', { method: 'POST', body: { candidate_id: iv.candidate_id, subject: $('#m-sub').value, body: $('#m-body').value } }); toast('Məktub göndərildi'); }));
+    $('#m-send')?.addEventListener('click', (ev) => busy(ev.currentTarget, async () => { await api('email/send', { method: 'POST', body: { candidate_id: iv.candidate_id, subject: $('#m-sub').value, body: $('#m-body').value, related: 'interview_invite' } }); toast('Məktub göndərildi'); }));
   }));
 }
 
@@ -550,16 +808,33 @@ function editQuestionSet(qs) {
 async function interviewDetail(ivId) {
   const iv = await api(`interviews/${ivId}`);
   const r = iv.report;
+  const live = iv.mode === 'live';
+  const meetingStatus = { scheduled: 'Təyin edildi', confirmed: 'Təsdiqləndi', in_progress: 'Davam edir', completed: 'Tamamlandı', missed: 'Buraxıldı', cancelled: 'Ləğv edildi' };
+  const joinAt = iv.scheduled_at ? new Date(iv.scheduled_at).getTime() : 0;
+  const canJoinLive = live && ['scheduled', 'confirmed', 'in_progress'].includes(iv.meeting_status) && Date.now() >= joinAt - 15 * 60000 && Date.now() <= joinAt + (Number(iv.meeting_duration_min) + 30) * 60000;
+  const canEvaluate = canEdit() && (iv.status === 'completed' || iv.meeting_status === 'completed');
+  const evaluations = canEdit() ? await api(`interviews/${ivId}/evaluations`) : [];
+  const myEvaluation = evaluations.find((x) => x.user_id === ME.user.id);
   const ans = Object.fromEntries(iv.answers.map((a) => [a.question_id, a.answer]));
   const notes = Object.fromEntries((r?.answer_notes || []).map((n) => [n.question_id, n]));
   const m = modal(`
-    <div class="modal-head"><div><h2>${esc(iv.candidate_name)}</h2><span class="muted small">${esc(iv.vacancy_title || '')} · ${esc(iv.status)}</span></div><button class="x" data-close>×</button></div>
+    <div class="modal-head"><div><h2>${esc(iv.candidate_name)}</h2><span class="muted small">${esc(iv.vacancy_title || '')} · ${esc(live ? meetingStatus[iv.meeting_status] || iv.meeting_status : iv.status)}</span></div><button class="x" data-close>×</button></div>
     ${r ? `<div class="card dark"><div class="result-head">${ring(r.overall).replace('class="ring ', 'class="ring ')}<div><div class="small" style="opacity:.8">ÜMUMİ QİYMƏTLƏNDİRMƏ</div><div class="big" style="color:#fff">${r.overall ?? '—'}/100</div><span class="badge ${REC[r.recommendation][1]}">${esc(r.recommendation_label)}</span></div></div><p style="margin:12px 0 0">${esc(r.summary)}</p></div>
       <h3>Kompetensiyalar</h3><div class="bars">${r.scores.map((s) => `<div><div class="bar-row"><span>${esc(s.label)}</span><div class="bar"><i style="width:${s.score ?? 0}%"></i></div><b>${s.score ?? '—'}</b></div><div class="evidence">${esc(s.rationale)}${s.evidence_question_ids.length ? ` <span class="mono">[${s.evidence_question_ids.map(esc).join(', ')}]</span>` : ''}</div></div>`).join('')}</div>
       <div class="grid-2"><div><h3>Güclü tərəflər</h3><ul class="clean small">${r.strengths.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div><div><h3>İnkişaf etdirilməli</h3><ul class="clean small">${r.improvements.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div></div>
       <h3>Növbəti müsahibə üçün suallar</h3><ul class="clean small">${r.next_questions.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
-      <p class="muted small">${esc(r.provider)} · ${esc(r.model)} · ${esc(r.prompt_version)} · ${fmtDate(r.created_at)}</p>${disclaimer()}` : iv.status === 'completed' ? `<div class="notice">Hesabat hələ hazır deyil və ya hazırlanarkən xəta baş verib.</div><button class="btn pri" id="iv-rep" style="margin-top:10px">Hesabatı yarat ${cost('interview_report')}</button>` : `<div class="notice">Namizəd hələ müsahibəni tamamlamayıb.</div>`}
-    <h3>Suallar və cavablar ${iv.mode && iv.mode !== 'text' ? `<span class="badge b">${iv.mode === 'video' ? '🎥 video' : '🎙️ səsli'} — cavablar transkriptdir</span>` : ''}</h3>
+      <p class="muted small">${esc(r.provider)} · ${esc(r.model)} · ${esc(r.prompt_version)} · ${fmtDate(r.created_at)}</p>${disclaimer()}` : live ? '<div class="notice">Canlı görüş qeydə alınmır və AI hesabatı yaradılmır. Qiymətləndirməni HR ayrıca əlavə edə bilər.</div>' : iv.status === 'completed' ? `<div class="notice">Hesabat hələ hazır deyil və ya hazırlanarkən xəta baş verib.</div><button class="btn pri" id="iv-rep" style="margin-top:10px">Hesabatı yarat ${cost('interview_report')}</button>` : `<div class="notice">Namizəd hələ müsahibəni tamamlamayıb.</div>`}
+    ${live ? `<div class="card"><h3>Canlı görüş</h3><div class="list-item"><span>Vaxt</span><b>${new Date(iv.scheduled_at).toLocaleString('az-AZ', { dateStyle: 'medium', timeStyle: 'short' })} · ${iv.meeting_duration_min} dəq.</b></div>
+      <div class="list-item" style="margin-top:8px"><span>Status</span><span class="badge">${esc(meetingStatus[iv.meeting_status] || iv.meeting_status)}</span></div>
+      ${iv.participants?.length ? `<div class="stack" style="margin-top:10px">${iv.participants.map((p) => `<div class="list-item"><span>${esc(p.display_name)} · ${p.role === 'hr' ? 'HR' : 'namizəd'}</span><span class="small muted">${p.left_at ? 'çıxıb' : p.joined_at ? 'qoşulub' : 'gözləyir'}</span></div>`).join('')}</div>` : ''}
+      ${canJoinLive ? '<button class="btn pri" id="iv-live-join" style="margin-top:12px">Canlı görüşə qoşul</button>' : '<p class="muted small" style="margin-top:10px">Qoşulma görüşdən 15 dəqiqə əvvəl açılır və bitdikdən 30 dəqiqə sonra bağlanır.</p>'}
+      <div id="iv-live-room" style="margin-top:12px"></div>
+      ${!['completed', 'missed', 'cancelled'].includes(iv.meeting_status) ? `<div class="grid-2" style="margin-top:12px"><label class="f">Yeni vaxt<input type="datetime-local" id="iv-reschedule-at" value="${localDateTime(iv.scheduled_at)}"></label><label class="f">Müddət (dəqiqə)<input type="number" id="iv-reschedule-duration" min="15" max="180" value="${iv.meeting_duration_min}"></label></div><button class="btn sm" id="iv-reschedule" style="margin-top:8px">Vaxtı dəyiş</button>` : ''}
+    </div>` : ''}
+    ${canEvaluate ? `<div class="card"><h3>HR qiymətləndirməsi</h3><label class="f">Namizədin qiyməti (1–5)<select id="iv-rating"><option value="">Qiymətləndirmə seçin</option>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${Number(myEvaluation?.rating) === n ? 'selected' : ''}>${n} / 5</option>`).join('')}</select></label>
+      <label class="f">Daxili qeyd<textarea id="iv-evaluation-notes" maxlength="3000" placeholder="Yalnız HR komandası görə bilər">${esc(myEvaluation?.notes || '')}</textarea></label><button class="btn pri sm" id="iv-evaluation-save">Qiymətləndirməni saxla</button>
+      ${evaluations.length ? `<div class="stack" style="margin-top:12px">${evaluations.map((x) => `<div class="list-item"><span><b>${esc(x.reviewer_name)}</b><br><span class="small">${esc(x.notes)}</span></span><span class="badge">${x.rating ? `${x.rating}/5` : '—'}</span></div>`).join('')}</div>` : ''}</div>` : ''}
+    <h3>Suallar və cavablar ${iv.mode && iv.mode !== 'text' ? `<span class="badge b">${iv.mode === 'video' ? '🎥 async video' : live ? '📹 canlı video' : iv.mode === 'voice' ? '🎙️ səsli' : 'WhatsApp'}${iv.mode === 'live' ? '' : ' — cavablar transkriptdir'}</span>` : ''}</h3>
     <div class="stack">${iv.questions.map((q) => {
       const media = (iv.media || []).filter((x) => x.question_id === q.id);
       return `<div class="q-item">${q.followup_of ? '<span class="badge b">dəqiqləşdirici sual</span>' : `<span class="badge">${esc(CATS[q.category] || q.category || '')}</span>`} <span class="mono muted">${esc(q.id)}</span><p style="margin:6px 0"><b>${esc(q.question)}</b></p>
@@ -567,7 +842,23 @@ async function interviewDetail(ivId) {
           ${x.kind === 'audio' ? `<div class="row small muted">${x.duration_sec ? `${x.duration_sec} san · ` : ''}transkript: ${x.transcript_status === 'done' ? '✓' : `<span class="badge r">${esc(x.transcript_status || 'gözləyir')}</span>`} ${x.transcript_status !== 'done' && canEdit() ? `<button class="btn sm" data-retr="${esc(x.id)}">Yenidən mətnə çevir</button>` : ''}</div>` : ''}</div>`).join('')}
         <p class="small" style="white-space:pre-wrap">${esc(ans[q.id] || '— cavab yoxdur —')}</p>${notes[q.id] ? `<div class="evidence">${esc(notes[q.id].note)} (${esc(notes[q.id].quality)})</div>` : ''}</div>`;
     }).join('')}</div>
-    ${iv.status !== 'completed' && iv.status !== 'cancelled' && canEdit() ? '<button class="btn danger sm" id="iv-cancel" style="margin-top:12px">Müsahibəni ləğv et</button>' : ''}`);
+    ${iv.status !== 'completed' && iv.status !== 'cancelled' && canEdit() && (!live || !['completed', 'missed', 'cancelled'].includes(iv.meeting_status)) ? '<button class="btn danger sm" id="iv-cancel" style="margin-top:12px">Müsahibəni ləğv et</button>' : ''}`);
+  $('#iv-live-join', m)?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const requestTicket = () => api(`interviews/${ivId}/live-token`, { method: 'POST', body: {} });
+    await mountLiveRoom($('#iv-live-room', m), { ticket: await requestTicket(), requestTicket });
+  }));
+  $('#iv-reschedule', m)?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const out = await api(`interviews/${ivId}/reschedule`, { method: 'POST', body: { scheduled_at: new Date($('#iv-reschedule-at', m).value).toISOString(), duration_min: Number($('#iv-reschedule-duration', m).value) } });
+    toast('Görüş vaxtı yeniləndi');
+    m.remove();
+    interviewDetail(ivId);
+  }));
+  $('#iv-evaluation-save', m)?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    await api(`interviews/${ivId}/evaluation`, { method: 'PUT', body: { rating: $('#iv-rating', m).value || null, notes: $('#iv-evaluation-notes', m).value } });
+    toast('Qiymətləndirmə saxlanıldı');
+    m.remove();
+    interviewDetail(ivId);
+  }));
   $('#iv-rep', m)?.addEventListener('click', (e) => busy(e.currentTarget, async () => { await api(`interviews/${ivId}/report`, { method: 'POST' }); m.remove(); interviewDetail(ivId); }));
   $('#iv-cancel', m)?.addEventListener('click', (e) => busy(e.currentTarget, async () => { const out = await api(`interviews/${ivId}/cancel`, { method: 'POST' }); if (out.refunded) toast(`${out.refunded} kredit geri qaytarıldı`); m.remove(); route(); }));
   $$('[data-retr]', m).forEach((b) => b.addEventListener('click', () => busy(b, async () => { await api(`interviews/${ivId}/media/${b.dataset.retr}/transcribe`, { method: 'POST' }); toast('Transkript yeniləndi'); m.remove(); interviewDetail(ivId); })));
@@ -692,17 +983,19 @@ async function viewSettings() {
       ${isOwner ? `<form id="st-team" style="margin-top:10px"><div class="grid-2"><input type="text" name="name" placeholder="Ad" required><input type="email" name="email" placeholder="E-poçt" required></div><div class="grid-2" style="margin-top:8px"><input type="password" name="password" placeholder="Müvəqqəti şifrə (8+)" minlength="8" required><select name="role"><option value="hr">HR</option><option value="viewer">Yalnız baxış</option><option value="owner">Sahib</option></select></div><button class="btn sm" style="margin-top:8px" type="submit">İstifadəçi əlavə et</button></form>` : ''}
     </div>
   </div>
+  ${canEdit() ? '<div class="card" style="margin-top:20px" id="st-email"><div class="rd-loading" style="padding:20px 0"><div class="track"><i></i></div></div></div>' : ''}
   ${canEdit() ? `<div class="card" style="margin-top:20px"><h2><span class="ic">🧾</span>AI istifadə və xərc (bu ay)</h2>
     ${logs.summary.length ? `<div class="table-wrap"><table><thead><tr><th>Xidmət</th><th>Çağırış</th><th>Giriş token</th><th>Çıxış token</th><th>Xərc (USD)</th><th>Kredit</th><th>Xəta</th></tr></thead><tbody>${logs.summary.map((s) => `<tr><td>${esc(s.service)}</td><td>${s.calls}</td><td>${s.input_tokens}</td><td>${s.output_tokens}</td><td>$${s.cost_usd}</td><td>${s.credits}</td><td>${s.errors}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Bu ay AI əməliyyatı yoxdur</div>'}
     <h3>Son çağırışlar</h3><div class="table-wrap"><table><thead><tr><th>Tarix</th><th>Xidmət</th><th>Model</th><th>Token</th><th>Müddət</th><th>Status</th></tr></thead><tbody>${logs.logs.slice(0, 25).map((l) => `<tr><td>${fmtDate(l.created_at)}</td><td>${esc(l.service)}</td><td class="mono">${esc(l.provider)}/${esc(l.model || '—')}</td><td>${l.input_tokens}/${l.output_tokens}</td><td>${l.duration_ms ?? '—'} ms</td><td>${l.status === 'ok' ? '<span class="badge g">ok</span>' : `<span class="badge r" title="${esc(l.error)}">xəta</span>`}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
   ${isOwner ? `<div class="card" style="margin-top:20px"><h2><span class="ic">🛡️</span>Audit jurnalı</h2><div class="table-wrap"><table><thead><tr><th>Tarix</th><th>İstifadəçi</th><th>Əməliyyat</th><th>Obyekt</th></tr></thead><tbody>${auditLog.slice(0, 40).map((a) => `<tr><td>${fmtDate(a.created_at)}</td><td>${esc(a.user_name || 'sistem')}</td><td class="mono">${esc(a.action)}</td><td class="mono">${esc(a.entity || '')} ${esc(a.entity_id || '')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
   bindDemo();
+  if ($('#st-email')) emailSettings($('#st-email')).catch((e) => { $('#st-email').innerHTML = `<div class="empty"><b>E-poçt</b>${esc(e.message)}</div>`; });
   $('#st-limit-save').addEventListener('click', (e) => busy(e.currentTarget, async () => { await api('settings/limits', { method: 'PUT', body: { monthly_credit_limit: $('#st-limit').value } }); toast('Limit saxlanıldı'); ME = await api('me'); }));
   $('#st-key').addEventListener('click', (e) => {
     if (ME.company.api_key_prefix && !confirm('Köhnə açar dərhal etibarsız olacaq. Davam edilsin?')) return;
     busy(e.currentTarget, async () => { const k = await api('settings/api-key', { method: 'POST' }); $('#st-key-out').innerHTML = `<div class="notice g" style="margin-top:10px"><b>Yeni açar:</b><br><span class="mono" style="word-break:break-all">${esc(k.api_key)}</span><br>${esc(k.note)}</div>`; ME = await api('me'); });
   });
-  $('#st-team')?.addEventListener('submit', (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('team', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast('İstifadəçi əlavə edildi'); route(); }); });
+  $('#st-team')?.addEventListener('submit', (e) => { e.preventDefault(); busy(e.submitter, async () => { const r = await api('team', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast(r.emailed ? 'İstifadəçi əlavə edildi, dəvət məktubu göndərildi' : 'İstifadəçi əlavə edildi'); route(); }); });
 }
 
 // P2/P3 modulları (p2p3.js) üçün ortaq köməkçilər

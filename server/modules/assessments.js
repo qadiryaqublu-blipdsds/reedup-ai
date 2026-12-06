@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { aiCall, chargeService, adjustCredits } from '../ai/service.js';
 import { S } from '../ai/schema.js';
 import { config } from '../config.js';
-import { one, all, run, id, json, tx } from '../db.js';
+import { one, all, run, id, json, tx, notify } from '../db.js';
 import { sha256 } from '../auth.js';
 import { DIMENSIONS, LIBRARY, LIKERT_LABELS } from './assessment-library.js';
 import { newToken, inDays, publicLink, fail, must, shortId, clampStr, toDate, avg } from './common.js';
@@ -267,8 +267,7 @@ function finalize(inv, answers, timedOut) {
   const result = { ...scoreItems(items, answers), timed_out: timedOut, duration_min: inv.started_at ? Math.round((Date.now() - toDate(inv.started_at).getTime()) / 60000) : null };
   tx(() => {
     run("UPDATE assessment_invites SET answers = ?, result = ?, status = 'completed', completed_at = datetime('now') WHERE id = ? AND status != 'completed'", JSON.stringify(answers), JSON.stringify(result), inv.id);
-    run('INSERT OR IGNORE INTO notifications (company_id, kind, title, body, link, dedupe_key) VALUES (?,?,?,?,?,?)', inv.company_id, 'assessment_completed',
-      'Namizəd testi tamamladı', `Ümumi nəticə: ${result.overall ?? '—'}`, `#/assessments/invite/${inv.id}`, `assess:${inv.id}`);
+    notify(inv.company_id, { kind: 'assessment_completed', title: 'Namizəd testi tamamladı', body: `Ümumi nəticə: ${result.overall ?? '—'}`, link: `#/assessments/invite/${inv.id}`, dedupeKey: `assess:${inv.id}` });
   });
 }
 

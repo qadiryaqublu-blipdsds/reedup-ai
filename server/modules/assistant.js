@@ -131,7 +131,7 @@ export async function decideAction({ companyId, user, actionId, approve }) {
     } else if (act.type === 'send_email') {
       const c = one('SELECT email FROM candidates WHERE id = ? AND company_id = ?', a.candidate_id, companyId);
       const draft = await draftEmail({ companyId, userId: user.id, kind: a.kind, candidateId: a.candidate_id, vacancyId: a.vacancy_id, notes: a.notes, link: a.link });
-      result = { ...draft, ...(await sendEmail({ to: c?.email, subject: draft.subject, body: draft.body })) };
+      result = { ...draft, ...(await sendEmail({ to: c?.email, subject: draft.subject, body: draft.body, companyId, candidateId: a.candidate_id, related: `assistant:${a.kind}`, userId: user.id })) };
     }
     run("UPDATE pending_actions SET status = 'approved', result = ?, decided_by = ?, decided_at = datetime('now') WHERE id = ?", JSON.stringify(result ?? {}), user.id, actionId);
     return { status: 'approved', result };

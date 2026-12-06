@@ -1,6 +1,6 @@
 # Reedup AI — Recruitment & HR Automation (P1)
 
-Reedup üçün ayrıca, modul şəklində qurulmuş AI xidməti. Mövcud saytın yanında eyni domendə (`https://reedup.az/ai/`) işləyir, mövcud kodu dəyişmir və Reedup ATS-i ilə API vasitəsilə inteqrasiya olunur. Dizayn mövcud Reedup "Haqqımızda" və "Maaş kalkulyatoru" səhifələrinin üslubundadır (Inter/Onest, meşə yaşılı, kartlar, faiz halqası, bar qrafikləri).
+Reedup üçün ayrıca, modul şəklində qurulmuş AI xidməti. Mövcud saytın yanında eyni domendə (`https://reedup.az/ai/`) işləyir, mövcud kodu dəyişmir və Reedup ATS-i ilə API vasitəsilə inteqrasiya olunur. Dizayn Inter tipoqrafiyasına, jade/teal və slate rəng palitrasına, kartlara, faiz halqalarına və bar qrafiklərinə əsaslanır.
 
 ## P1 modulları (hamısı işlək, real backend ilə)
 
@@ -81,7 +81,86 @@ curl -X POST https://reedup.az/ai/api/v1/applications/<application_id>/stage \
   -H "X-Api-Key: $REEDUP_AI_KEY" -H "content-type: application/json" -d '{"stage":"hired"}'
 ```
 
+### Vakansiya aqreqatoru
+
+Şirkət sahibi **İşə qəbul → Vakansiya mənbələri** bölməsində yalnız rəsmi RSS/Atom və ya JSON API axınlarını əlavə edə bilər. Mənbə seçimi tanınmış domenlərlə məhdudlaşdırılıb; feed URL-si HTTPS və həmin domen üzərində olmalıdır. API sirrləri bazada saxlanmır: paneldə yalnız `.env`-də təyin edilən env dəyişəninin adı yazılır. Kollektor CAPTCHA, login, anti-bot və HTML vakansiya səhifələrini keçməyə çalışmır.
+
+Mənbə aktivləşdirilərkən sahibi istifadə şərtləri linkini, icazə əsasını və qeydini təsdiqləyir. `robots.txt` icazəsi yenidən dərc hüququnu əvəz etmir. İdxal olunan elanlar əvvəlcə moderasiya növbəsinə düşür; təsdiqlənmiş, son 30 gündə yenilənmiş elanlar inteqrasiya API-sində görünür. Mənbə dayandırıldıqda onun elanları lentdən çıxır.
+
+Əsas Reedup saytının serveri mərkəzi lent üçün ayrılmış Reedup inteqrasiya şirkətinin API açarı ilə aşağıdakı endpoint-i çağırmalıdır (açarı brauzerə yerləşdirməyin). Mənbələr tenant-scoped olduğuna görə adi müştəri şirkətinin açarı başqa şirkətlərin elanlarını qaytarmır:
+
+```bash
+curl 'https://reedup.az/ai/api/v1/jobs?q=analitik&location=Bakı&page=1&limit=20' \
+  -H "X-Api-Key: $REEDUP_AI_KEY"
+```
+
+Cavab `items`, `total`, `page`, `limit` və `pages` sahələrini ehtiva edir. Hər elanda `id`, `title`, `employer`, `location`, `employment_type`, `description`, maaş sahələri, `published_at`, `updated_at`, `source_url` və `source_name` olur. `source_url` iş axtaranı ilkin elana yönləndirmək üçün istifadə olunmalıdır. Endpoint şirkətin API açarına bağlıdır və başqa şirkətin elanlarını qaytarmır.
+
+İşəgötürənlər və təsdiqlənmiş partnyorlar vakansiyanı serverdən-serverə `POST /api/v1/jobs` ilə göndərə bilər. Elan `pending` moderasiyaya düşür; yalnız HR sahibi hüquq sənədini yoxlayıb təsdiqlədikdən sonra lentdə görünür. `external_id` təkrar göndərişləri idempotent edir; eyni ID ilə məzmun yenilənsə, elan yenidən moderasiyaya qayıdır.
+
+```bash
+curl -X POST 'https://reedup.az/ai/api/v1/jobs' \
+  -H "X-Api-Key: $REEDUP_AI_KEY" -H "content-type: application/json" \
+  -d '{
+    "external_id":"partner-job-123",
+    "title":"Data analitik",
+    "employer":"Nümunə MMC",
+    "location":"Bakı",
+    "employment_type":"full-time",
+    "description":"SQL və hesabat təcrübəsi",
+    "source_name":"Nümunə MMC",
+    "source_url":"https://employer.example/jobs/data-analyst",
+    "terms_url":"https://employer.example/terms",
+    "rights_confirmed":true,
+    "rights_note":"Elanı dərc edən işəgötürən tərəfindən Reedup-da paylaşmağa icazə verilib."
+  }'
+```
+
+`rights_confirmed` göndərənin hüquq bəyanatıdır, avtomatik hüquqi yoxlama deyil. HR sahibi təsdiq etməzdən əvvəl `terms_url` və icazə əsasını yoxlamalıdır. Partnyor göndərişləri yalnız son 30 gündə yenilənəndə açıq lentdə qalır.
+
+JSON API cavabı kök array, `jobs`, `items`, `data.jobs` və ya `data.items` formatında ola bilər. Sahə xəritəsi mənbə panelində verilir. Açar env dəyişəni `JOB_FEED_` və ya `AGGREGATOR_` prefiksi ilə adlandırılır (məsələn, `JOB_FEED_BOSS_API_TOKEN=...`) və `Authorization: Bearer` başlığında göndərilir. Feed ölçüsü 2 MB, bir icrada element sayı 500 ilə məhdudlaşır; sorğu HTTPS, timeout və `robots.txt` qaydaları ilə qorunur. LinkedIn rəsmi inteqrasiya/icazə olmadan dəstəklənmir. Əsas ictimai sayt repozitoriyası bu repoda olmadığı üçün onun UI/SEO səhifələri bu commit-in əhatəsinə daxil deyil.
+
 Geri bildiriş üçün `.env`-də `OUTBOUND_WEBHOOK_URL` təyin edin: `cv.scored`, `interview.report_ready`, `application.stage_changed` hadisələri `X-Reedup-Signature` (HMAC-SHA256, `OUTBOUND_WEBHOOK_SECRET`) ilə göndərilir.
+
+## E-poçt və canlı bildirişlər
+
+- **Göndərmə (SMTP):** `SMTP_HOST`, `SMTP_PORT` (465 = TLS, 587 = STARTTLS), `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`. Məktublar HTML + mətn formatında gedir, hər biri `emails` cədvəlində saxlanılır. Test (DEMO, `example.com`) ünvanlarına göndərilmir.
+- **Qəbul (IMAP):** `IMAP_HOST`, `IMAP_PORT=993` (istifadəçi/şifrə boşdursa SMTP-dən götürülür). Qutu hər `IMAP_INTERVAL_SEC` saniyədə yoxlanılır; namizəd cavabı yazışma zəncirinə (In-Reply-To) və ya göndərənin ünvanına görə namizədə bağlanır, çatdırılmayan məktub "uğursuz" kimi işarələnir. Əlavə npm paketi tələb etmir.
+- **Canlı bildirişlər:** `GET /api/events` (Server-Sent Events). Bağlantı alınmasa panel hər 45 saniyədə sadə sorğuya keçir.
+
+- **Şifrə bərpası:** SMTP qurulubsa giriş ekranında "Şifrəni unutmusunuz?" işləyir (link 1 saat, bir dəfəlik; şifrə dəyişəndə köhnə sessiyalar bağlanır).
+- Yoxlama: Parametrlər → E-poçt → "Özümə test məktubu göndər" və "Gələnləri indi yoxla".
+
+## WhatsApp müsahibələri
+
+Meta WhatsApp Cloud API ilə WhatsApp formatlı müsahibə üçün aşağıdakı secret-ləri server mühitində təyin edin:
+
+```
+META_WA_ACCESS_TOKEN=...
+META_WA_APP_SECRET=...
+META_WA_VERIFY_TOKEN=...
+META_WA_PHONE_NUMBER_ID=...
+META_WA_BUSINESS_NUMBER=994501234567
+META_WA_GRAPH_VERSION=v22.0
+```
+
+Meta tətbiqində webhook callback URL-ni `https://<domen>/api/webhooks/whatsapp` olaraq qurun, eyni `META_WA_VERIFY_TOKEN`-u verification token kimi verin və `messages` hadisəsinə abunə olun. Namizəd dəvət linkindən söhbəti özü başladır; sistem müsahibə razılığını alandan sonra sualları göndərir. Dəvət və cavablar yalnız serverdə işlənir, webhook imzası `META_WA_APP_SECRET` ilə yoxlanır. Namizədi əvvəlcədən sərbəst mətnlə mesajlandırmır.
+
+## Canlı video müsahibələri (LiveKit Cloud)
+
+LiveKit Cloud layihəsi yaradın və aşağıdakı dəyişənləri serverin mühitində (məsələn, Railway Variables) saxlayın:
+
+```
+LIVEKIT_URL=wss://<project>.livekit.cloud
+LIVEKIT_API_KEY=...
+LIVEKIT_API_SECRET=...
+```
+
+LiveKit layihəsinin Webhooks bölməsində callback URL-ni `https://<domen>/api/webhooks/livekit` olaraq təyin edin; `BASE_PATH=/ai` istifadə edilirsə URL `https://<domen>/ai/api/webhooks/livekit` olur. Webhook imzası serverdə yoxlanır və hadisələrin təkrar çatdırılması deduplikasiya edilir. Server LiveKit açarları hazır deyilsə canlı görüş yaratmaq bağlanır.
+
+Görüş vaxtı HR panelindən seçilir, namizəd razılıq verdikdən sonra iştirakını təsdiqləyir. Kamera, mikrofon və ekran paylaşımı LiveKit vasitəsilə ötürülür; görüşlər qeydə alınmır və HR qiymətləndirməsini ayrıca əlavə edir. İştirakçı tokenləri serverdə, görüş otağı və rol üçün məhdud hüquqla yaradılır və 15 dəqiqəyə bitir.
+
+Async səs/video cavabları LiveKit-dən ayrı olaraq `DATA_DIR/media` qovluğunda qalır. Bu qovluq üçün deploy mühitində persistent disk/volume qoşun və `MEDIA_RETENTION_DAYS` ilə saxlanma müddətini müəyyən edin.
 
 ## Kreditlər
 
@@ -95,7 +174,7 @@ docker compose exec reedup-ai node -e "import('./server/ai/service.js').then(m=>
 
 ```bash
 npm install
-npm test        # 18 inteqrasiya testi; AI çağırışı əvəzinə test provayderi işləyir, xərc yoxdur
+npm test        # inteqrasiya testləri; AI çağırışı əvəzinə test provayderi işləyir, xərc yoxdur
 ```
 
 ## Etik və hüquqi qaydalar (kodda tətbiq olunub)
@@ -118,4 +197,4 @@ deploy/      nginx və systemd nümunələri
 test/        inteqrasiya testləri
 ```
 
-Növbəti mərhələlər (P2/P3): səsli və video müsahibə, psixometrik testlər, kompetensiya xəritəsi, referans yoxlaması, onboarding — eyni AI Service Layer üzərində ayrıca modullar kimi.
+P2/P3 modulları ayrıca inteqrasiya testləri ilə yoxlanılır. Canlı görüşlər LiveKit Cloud üzərindən aparılır və qeyd edilmir; async səs/video cavabları isə serverin persistent `DATA_DIR/media` saxlanıcısında qalır.

@@ -59,6 +59,8 @@ export const config = {
     timeoutMs: num('AI_TIMEOUT_MS', 60000),
     // "smart" model bu müddətdə cavab verməsə sürətli modelə keçilir
     smartTimeoutMs: num('AI_SMART_TIMEOUT_MS', 25000),
+    // Toplu CV yükləməsində eyni anda emal olunan CV sayı (Gemini limitlərinə görə 3-4 optimal)
+    cvConcurrency: num('CV_CONCURRENCY', 4),
     // 1M token üçün USD qiymətləri (xərc izləmə üçün). .env ilə dəyişdirilə bilər.
     pricing: {
       'claude-opus-5-5': [4, 20],
@@ -89,6 +91,7 @@ export const config = {
       // P2 (sənəddəki qiymətlər: 20 səsli = 40 AZN, 10 video = 50 AZN, psixometrik test 2 AZN/namizəd)
       voice_interview: 20,
       video_interview: 50,
+      whatsapp_interview: 5,
       transcribe: 0,         // müsahibə paketinə daxildir
       followup: 0,           // müsahibə paketinə daxildir
       assessment: 20,
@@ -115,6 +118,11 @@ export const config = {
   media: {
     retentionDays: num('MEDIA_RETENTION_DAYS', 180),
     maxUploadMb: num('MAX_MEDIA_MB', 40),
+  },
+  livekit: {
+    url: env('LIVEKIT_URL', ''),
+    apiKey: env('LIVEKIT_API_KEY', ''),
+    apiSecret: env('LIVEKIT_API_SECRET', ''),
   },
   automation: {
     intervalMin: num('AUTOMATION_INTERVAL_MIN', 15),
@@ -145,6 +153,9 @@ export const config = {
       maxRequestsPerRun: num('SOFTON_MAX_REQUESTS_PER_RUN', 3),
     },
   },
+  aggregator: {
+    intervalMin: num('AGGREGATOR_INTERVAL_MIN', 15),
+  },
 
   smtp: {
     host: env('SMTP_HOST', ''),
@@ -152,6 +163,30 @@ export const config = {
     user: env('SMTP_USER', ''),
     pass: env('SMTP_PASS', ''),
     from: env('SMTP_FROM', 'Reedup <no-reply@reedup.az>'),
+    // Namizəd "Cavabla" basanda məktub bu ünvana gedir (IMAP ilə oxunan qutu). Boşdursa SMTP_USER.
+    replyTo: env('SMTP_REPLY_TO', ''),
+    // 465 → birbaşa TLS; 587 → STARTTLS. Self-signed sertifikatlı paylaşımlı hostinq üçün "false" edilə bilər.
+    rejectUnauthorized: env('SMTP_TLS_STRICT', 'true') !== 'false',
+  },
+  // Gələn məktublar (namizəd cavabları). Boşdursa SMTP dəyərləri istifadə olunur; IMAP_HOST boşdursa qəbul söndürülüb.
+  imap: {
+    host: env('IMAP_HOST', ''),
+    port: num('IMAP_PORT', 993),
+    user: env('IMAP_USER', env('SMTP_USER', '')),
+    pass: env('IMAP_PASS', env('SMTP_PASS', '')),
+    mailbox: env('IMAP_MAILBOX', 'INBOX'),
+    intervalSec: num('IMAP_INTERVAL_SEC', 120),
+    secure: env('IMAP_SECURE', 'true') !== 'false',
+    rejectUnauthorized: env('IMAP_TLS_STRICT', env('SMTP_TLS_STRICT', 'true')) !== 'false',
+  },
+
+  whatsapp: {
+    accessToken: env('META_WA_ACCESS_TOKEN', ''),
+    appSecret: env('META_WA_APP_SECRET', ''),
+    verifyToken: env('META_WA_VERIFY_TOKEN', ''),
+    phoneNumberId: env('META_WA_PHONE_NUMBER_ID', ''),
+    businessNumber: env('META_WA_BUSINESS_NUMBER', '').replace(/\D/g, ''),
+    graphVersion: env('META_WA_GRAPH_VERSION', 'v22.0'),
   },
 
   webhookUrl: env('OUTBOUND_WEBHOOK_URL', ''),

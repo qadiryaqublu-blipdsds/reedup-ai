@@ -210,6 +210,54 @@ test('inteqrasiya API (X-Api-Key) — vakansiya və müraciət', async () => {
   assert.equal(typeof a.data.score.score, 'number');
   const rank = await call('v1/vacancies/ext-1/ranking', { headers: { 'x-api-key': key } });
   assert.equal(rank.data.length, 1);
+  const source = await call('aggregator/sources', { method: 'POST', body: {
+    source_key: 'boss_az', feed_url: 'https://boss.az/rss/jobs.xml', feed_format: 'rss',
+    terms_url: 'https://boss.az/terms', rights_basis: 'official_rss',
+    rights_note: 'Test üçün rəsmi icazə qeydi.', rights_confirmed: true, enabled: false,
+  } });
+  assert.equal(source.status, 201, JSON.stringify(source.data));
+  const publicJobs = await call('v1/jobs', { headers: { 'x-api-key': key } });
+  assert.equal(publicJobs.status, 200);
+  assert.deepEqual(publicJobs.data.items, []);
+  const submitted = await call('v1/jobs', { method: 'POST', headers: { 'x-api-key': key }, body: {
+    external_id: 'partner-123',
+    title: 'Partner data analyst',
+    employer: 'Partner LLC',
+    source_name: 'Partner LLC',
+    source_url: 'https://employer.example/jobs/partner-123',
+    terms_url: 'https://employer.example/terms',
+    rights_confirmed: true,
+    rights_note: 'Employer has authorized Reedup to publish this vacancy.',
+  } });
+  assert.equal(submitted.status, 201, JSON.stringify(submitted.data));
+  assert.equal(submitted.data.status, 'pending');
+  const notYetPublic = await call('v1/jobs', { headers: { 'x-api-key': key } });
+  assert.deepEqual(notYetPublic.data.items, []);
+  const moderated = await call(`aggregator/jobs/${submitted.data.id}/moderation`, { method: 'PUT', body: { status: 'approved' } });
+  assert.equal(moderated.data.status, 'approved');
+  const partnerFeed = await call('v1/jobs', { headers: { 'x-api-key': key } });
+  assert.equal(partnerFeed.data.total, 1);
+  assert.equal(partnerFeed.data.items[0].source_name, 'Partner LLC');
+  const repeated = await call('v1/jobs', { method: 'POST', headers: { 'x-api-key': key }, body: {
+    external_id: 'partner-123',
+    title: 'Partner data analyst',
+    employer: 'Partner LLC',
+    source_name: 'Partner LLC',
+    source_url: 'https://employer.example/jobs/partner-123',
+    terms_url: 'https://employer.example/terms',
+    rights_confirmed: true,
+    rights_note: 'Employer has authorized Reedup to publish this vacancy.',
+  } });
+  assert.equal(repeated.status, 200);
+  assert.equal(repeated.data.status, 'approved');
+  const unauthenticatedJobs = await fetch(`${BASE}v1/jobs`);
+  assert.equal(unauthenticatedJobs.status, 401);
+  const unauthenticatedSubmission = await fetch(`${BASE}v1/jobs`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ external_id: 'unauthenticated', title: 'Should be rejected' }),
+  });
+  assert.equal(unauthenticatedSubmission.status, 401);
 });
 
 test('kredit limiti və kreditsiz əməliyyatın bloklanması', async () => {
@@ -235,6 +283,7 @@ test('viewer rolu dəyişiklik edə bilmir', async () => {
   await call('auth/login', { method: 'POST', body: { email: 'viewer@test.az', password: 'sifre12345' } });
   const r = await call('vacancies', { method: 'POST', body: { title: 'X' } });
   assert.equal(r.status, 403);
+  assert.equal((await call('aggregator')).status, 403);
   const other = await call('auth/login', { method: 'POST', body: { email: 'viewer@test.az', password: 'yanlis-sifre' } });
   assert.equal(other.status, 401);
 });

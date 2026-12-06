@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { config } from './config.js';
+import { publish } from './events.js';
 
 fs.mkdirSync(config.dataDir, { recursive: true });
 const dbFile = process.env.DB_FILE || path.join(config.dataDir, 'reedup-ai.db');
@@ -257,7 +258,132 @@ const MIGRATIONS = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (company_id, entity, entity_id)
   );
   `,
-  // 5 — Vacancy Crawler: mənbələr, işləmə tarixçəsi, mənbə elanları (posting) və birləşdirilmiş vakansiyalar (job).
+  // 5 — E-poçt jurnalı (göndərilən və gələn məktublar), poçt qutusu vəziyyəti, şifrə bərpası
+  `
+  CREATE TABLE emails (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, direction TEXT NOT NULL CHECK (direction IN ('out','in')),
+    candidate_id TEXT REFERENCES candidates(id) ON DELETE SET NULL, related TEXT,
+    from_addr TEXT, to_addr TEXT, subject TEXT, body TEXT, message_id TEXT, in_reply_to TEXT,
+    status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('sent','failed','received')), error TEXT,
+    read_at TEXT, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX idx_emails ON emails(company_id, created_at);
+  CREATE INDEX idx_emails_cand ON emails(candidate_id);
+  CREATE INDEX idx_emails_msgid ON emails(message_id);
+  CREATE TABLE kv_state (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+  CREATE TABLE password_resets (
+    token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  `,
+  // 6 — Candidate-initiated WhatsApp interview conversations
+  `
+  CREATE TABLE interview_channel_sessions (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, interview_id TEXT NOT NULL UNIQUE REFERENCES interviews(id) ON DELETE CASCADE,
+    channel TEXT NOT NULL CHECK (channel IN ('whatsapp','phone')), recipient TEXT NOT NULL, provider_id TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('awaiting_consent','active','completed','stopped')),
+    last_message_id TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE UNIQUE INDEX idx_channel_session_active_sender
+    ON interview_channel_sessions(channel, provider_id, recipient) WHERE state IN ('awaiting_consent','active');
+  CREATE TABLE interview_channel_events (
+    id TEXT PRIMARY KEY, channel TEXT NOT NULL, provider_event_id TEXT NOT NULL UNIQUE,
+    interview_id TEXT NOT NULL REFERENCES interviews(id) ON DELETE CASCADE, action TEXT NOT NULL,
+    question_id TEXT, payload TEXT, status TEXT NOT NULL DEFAULT 'processing' CHECK (status IN ('processing','done')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), processed_at TEXT
+  );
+  `,
+  // 7 — Live video interviews and private HR evaluations
+  `
+  ALTER TABLE interviews ADD COLUMN scheduled_at TEXT;
+  ALTER TABLE interviews ADD COLUMN meeting_duration_min INTEGER;
+  ALTER TABLE interviews ADD COLUMN meeting_status TEXT NOT NULL DEFAULT 'none'
+    CHECK (meeting_status IN ('none','scheduled','confirmed','in_progress','completed','missed','cancelled'));
+  ALTER TABLE interviews ADD COLUMN live_room_name TEXT;
+  CREATE UNIQUE INDEX idx_interviews_live_room ON interviews(live_room_name) WHERE live_room_name IS NOT NULL;
+  CREATE TABLE interview_participants (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    interview_id TEXT NOT NULL REFERENCES interviews(id) ON DELETE CASCADE,
+    identity TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('hr','candidate')),
+    display_name TEXT NOT NULL, joined_at TEXT, left_at TEXT,
+    UNIQUE(interview_id, identity)
+  );
+  CREATE TABLE livekit_webhook_events (
+    id TEXT PRIMARY KEY, interview_id TEXT NOT NULL REFERENCES interviews(id) ON DELETE CASCADE,
+    event TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE interview_evaluations (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    interview_id TEXT NOT NULL REFERENCES interviews(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    rating INTEGER CHECK (rating BETWEEN 1 AND 5), notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(interview_id, user_id)
+  );
+  CREATE INDEX idx_interview_participants ON interview_participants(interview_id);
+  CREATE INDEX idx_interview_evaluations ON interview_evaluations(company_id, interview_id);
+  `,
+  // 8 — authorized job-feed aggregation, moderation, provenance, and run history
+  `
+  CREATE TABLE aggregator_sources (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    source_key TEXT NOT NULL, feed_url TEXT NOT NULL, feed_format TEXT NOT NULL CHECK (feed_format IN ('rss','atom','json')),
+    api_key_env TEXT, field_map TEXT NOT NULL DEFAULT '{}',
+    terms_url TEXT NOT NULL, rights_basis TEXT NOT NULL CHECK (rights_basis IN ('official_rss','official_api','written_permission')),
+    rights_note TEXT NOT NULL, rights_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (rights_confirmed IN (0,1)),
+    enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
+    poll_interval_min INTEGER NOT NULL DEFAULT 360 CHECK (poll_interval_min BETWEEN 15 AND 1440),
+    last_attempt_at TEXT, last_success_at TEXT, last_error TEXT,
+    created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(company_id, source_key), UNIQUE(id, company_id)
+  );
+  CREATE INDEX idx_aggregator_sources_due ON aggregator_sources(enabled, rights_confirmed, last_attempt_at);
+
+  CREATE TABLE aggregator_jobs (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL, title TEXT NOT NULL, employer TEXT, location TEXT, employment_type TEXT,
+    description TEXT, salary_min REAL, salary_max REAL, currency TEXT, published_at TEXT,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','expired','removed')),
+    moderated_by TEXT REFERENCES users(id) ON DELETE SET NULL, moderated_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(company_id, fingerprint), UNIQUE(id, company_id)
+  );
+  CREATE INDEX idx_aggregator_jobs_status ON aggregator_jobs(company_id, status, published_at);
+
+  CREATE TABLE aggregator_job_sources (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL,
+    job_id TEXT NOT NULL, source_id TEXT NOT NULL, external_id TEXT, canonical_url TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY(job_id, company_id) REFERENCES aggregator_jobs(id, company_id) ON DELETE CASCADE,
+    FOREIGN KEY(source_id, company_id) REFERENCES aggregator_sources(id, company_id) ON DELETE CASCADE,
+    UNIQUE(source_id, external_id), UNIQUE(source_id, canonical_url)
+  );
+  CREATE INDEX idx_aggregator_job_sources_job ON aggregator_job_sources(company_id, job_id, last_seen_at);
+
+  CREATE TABLE aggregator_runs (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL REFERENCES aggregator_sources(id) ON DELETE CASCADE,
+    trigger TEXT NOT NULL CHECK (trigger IN ('manual','schedule')),
+    status TEXT NOT NULL CHECK (status IN ('running','succeeded','failed')),
+    found_count INTEGER NOT NULL DEFAULT 0, imported_count INTEGER NOT NULL DEFAULT 0,
+    updated_count INTEGER NOT NULL DEFAULT 0, skipped_count INTEGER NOT NULL DEFAULT 0,
+    error TEXT, started_at TEXT NOT NULL DEFAULT (datetime('now')), finished_at TEXT
+  );
+  CREATE INDEX idx_aggregator_runs_source ON aggregator_runs(company_id, source_id, id DESC);
+  `,
+  // 9 — partner API submissions with per-listing rights attestation
+  `
+  ALTER TABLE aggregator_jobs ADD COLUMN origin TEXT NOT NULL DEFAULT 'feed' CHECK (origin IN ('feed','partner_api'));
+  ALTER TABLE aggregator_jobs ADD COLUMN source_url TEXT;
+  ALTER TABLE aggregator_jobs ADD COLUMN source_name TEXT;
+  ALTER TABLE aggregator_jobs ADD COLUMN rights_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (rights_confirmed IN (0,1));
+  ALTER TABLE aggregator_jobs ADD COLUMN rights_note TEXT;
+  ALTER TABLE aggregator_jobs ADD COLUMN terms_url TEXT;
+  ALTER TABLE aggregator_jobs ADD COLUMN external_id TEXT;
+  CREATE UNIQUE INDEX idx_aggregator_jobs_external ON aggregator_jobs(company_id, external_id) WHERE external_id IS NOT NULL;
+  CREATE INDEX idx_aggregator_jobs_partner_fresh ON aggregator_jobs(company_id, origin, updated_at);
+  `,
+  // 10 — Vacancy Crawler: mənbələr, işləmə tarixçəsi, mənbə elanları (posting) və birləşdirilmiş vakansiyalar (job).
   // Şirkətlərdən (tenant) asılı deyil — ümumi bazar məlumatıdır. Əlaqə nömrəsi/e-poçt saxlanılmır.
   `
   CREATE TABLE crawl_sources (
@@ -302,7 +428,7 @@ const MIGRATIONS = [
   );
   CREATE TABLE crawl_meta (key TEXT PRIMARY KEY, value TEXT);
   `,
-  // 6 — Crawler: elan səhifəsinin son dəfə yükləndiyi vaxt (lastmod verməyən saytlarda hər gecə yenidən yükləməmək üçün)
+  // 11 — Crawler: elan səhifəsinin son dəfə yükləndiyi vaxt (lastmod verməyən saytlarda hər gecə yenidən yükləməmək üçün)
   `
   ALTER TABLE crawl_postings ADD COLUMN fetched_at TEXT;
   `,
@@ -311,10 +437,16 @@ const MIGRATIONS = [
 export const mediaDir = path.join(config.dataDir, 'media');
 
 // Daxili bildiriş (HR paneli). dedupe_key eyni hadisənin təkrar yazılmasının qarşısını alır.
+// Yeni bildiriş açıq paneldə dərhal (SSE ilə) görünür.
 export function notify(companyId, { kind, title, body = null, link = null, dedupeKey = null, userId = null }) {
-  run('INSERT OR IGNORE INTO notifications (company_id, user_id, kind, title, body, link, dedupe_key) VALUES (?,?,?,?,?,?,?)',
+  const r = run('INSERT OR IGNORE INTO notifications (company_id, user_id, kind, title, body, link, dedupe_key) VALUES (?,?,?,?,?,?,?)',
     companyId, userId, kind, String(title).slice(0, 300), body ? String(body).slice(0, 2000) : null, link, dedupeKey);
+  if (r.changes) {
+    const n = db.prepare('SELECT id, kind, title, body, link, created_at FROM notifications WHERE id = ?').get(Number(r.lastInsertRowid));
+    publish(companyId, 'notification', { ...n, unread: unreadCount(companyId) });
+  }
 }
+export const unreadCount = (companyId) => db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE company_id = ? AND read_at IS NULL').get(companyId).n;
 
 function migrate() {
   db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');

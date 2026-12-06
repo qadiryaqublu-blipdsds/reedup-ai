@@ -20,8 +20,11 @@ export const hashPassword = (p) => bcrypt.hashSync(p, 11);
 export const checkPassword = (p, h) => bcrypt.compareSync(p, h);
 export const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
+// Şifrə dəyişəndə köhnə sessiyalar etibarsız olsun deyə tokenə şifrə hash-inin qısa izi yazılır
+const pwVersion = (hash) => sha256(String(hash || '')).slice(0, 12);
+
 export function issueSession(res, user) {
-  const token = jwt.sign({ sub: user.id, cid: user.company_id, role: user.role }, SECRET, { expiresIn: '12h' });
+  const token = jwt.sign({ sub: user.id, cid: user.company_id, role: user.role, pv: pwVersion(user.password_hash) }, SECRET, { expiresIn: '12h' });
   res.cookie(COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
@@ -40,8 +43,9 @@ export function requireUser(req, _res, next) {
   if (!token) return next(new HttpError(401, 'Daxil olmaq tələb olunur'));
   try {
     const payload = jwt.verify(token, SECRET);
-    const user = one('SELECT id, company_id, email, name, role FROM users WHERE id = ?', payload.sub);
-    if (!user) return next(new HttpError(401, 'Sessiya etibarsızdır'));
+    const user = one('SELECT id, company_id, email, name, role, password_hash FROM users WHERE id = ?', payload.sub);
+    if (!user || (payload.pv && payload.pv !== pwVersion(user.password_hash))) return next(new HttpError(401, 'Sessiya etibarsızdır'));
+    delete user.password_hash;
     req.user = user;
     req.companyId = user.company_id;
     next();

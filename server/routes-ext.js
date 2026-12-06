@@ -6,6 +6,7 @@ import { audit, one } from './db.js';
 import { requireRole, HttpError } from './auth.js';
 import * as media from './modules/media.js';
 import * as iv from './modules/interviews.js';
+import * as livekit from './modules/livekit.js';
 import * as asm from './modules/assessments.js';
 import * as comp from './modules/competency.js';
 import * as salary from './modules/salary.js';
@@ -18,6 +19,7 @@ import * as exit from './modules/exit.js';
 import * as career from './modules/career.js';
 import * as risk from './modules/risk.js';
 import * as demo from './modules/demo.js';
+import * as whatsapp from './modules/whatsapp.js';
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const publicLimiter = rateLimit({ windowMs: 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false });
@@ -33,6 +35,22 @@ const b = (req) => req.body || {};
 
 // ---------- Public (token) ----------
 export function mountPublic(r) {
+  r.get('/webhooks/whatsapp', (req, res, next) => {
+    try {
+      res.type('text/plain').send(whatsapp.verifyWebhookToken(req.query['hub.mode'], req.query['hub.verify_token'], req.query['hub.challenge']));
+    } catch (e) { next(e); }
+  });
+  r.post('/webhooks/whatsapp', wrap(async (req, res) => {
+    if (!whatsapp.validSignature(req.rawBody, req.get('x-hub-signature-256'))) throw new HttpError(401, 'WhatsApp webhook imzası yanlışdır');
+    await whatsapp.receiveWebhook(req.body);
+    res.status(200).send('EVENT_RECEIVED');
+  }));
+  r.post('/webhooks/livekit', wrap(async (req, res) => {
+    const event = await livekit.verifyWebhook(req.rawBody?.toString('utf8'), req.get('authorization'));
+    iv.handleLiveKitEvent(event);
+    res.status(200).send('EVENT_RECEIVED');
+  }));
+
   // Səsli/video müsahibə cavabı
   r.post('/public/interviews/:token/media', aiPublicLimiter, mediaUpload.fields([{ name: 'audio', maxCount: 1 }, { name: 'video', maxCount: 1 }]), wrap(async (req, res) => {
     res.json(await media.saveAnswerMedia({ token: req.params.token, questionId: b(req).question_id, audio: req.files?.audio?.[0], video: req.files?.video?.[0], durationSec: b(req).duration_sec }));
@@ -160,7 +178,7 @@ export function mountPrivate(r) {
   // Təlim
   r.get('/training', (req, res) => res.json({ materials: trn.listMaterials(req.companyId), tests: trn.listKnowledgeTests(req.companyId), plans: trn.listPlans(req.companyId), attempts: trn.listAttempts(req.companyId), recommendations: trn.recommendations(req.companyId) }));
   r.get('/training/materials/:id', (req, res) => res.json(trn.getMaterial(req.companyId, req.params.id)));
-  r.post('/training/materials/generate', hr, aiLimiter, wrap(async (req, res) => res.json(await trn.generateMaterial({ companyId: req.companyId, userId: req.user.id, ...b(req) }))));
+  r.post('/training/materials/generate', hr, aiLimiter, wrap(async (req, res) => res.json(await trn.generateMaterial({ ...b(req), companyId: req.companyId, userId: req.user.id }))));
   r.post('/training/materials', hr, (req, res) => res.status(201).json(trn.saveMaterial(req.companyId, req.user.id, b(req))));
   r.put('/training/materials/:id', hr, (req, res) => res.json(trn.saveMaterial(req.companyId, req.user.id, b(req), req.params.id)));
   r.delete('/training/materials/:id', hr, (req, res) => res.json(trn.deleteMaterial(req.companyId, req.params.id)));
