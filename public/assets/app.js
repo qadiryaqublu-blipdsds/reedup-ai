@@ -73,6 +73,27 @@ function modal(html) {
   return bg;
 }
 
+// Brauzerin confirm() pəncərəsi telefonların tətbiqdaxili brauzerlərində (Telegram, WhatsApp, Instagram...) çox vaxt
+// bloklanır və səssizcə false qaytarır — düymə "basılmır". Ona görə öz təsdiq pəncərəmizi istifadə edirik.
+function ask(message, { ok = 'Davam et', cancel = 'Ləğv et', danger = false } = {}) {
+  return new Promise((resolve) => {
+    let done = false;
+    const m = modal(`<p style="margin:0 0 18px;white-space:pre-line;line-height:1.5">${esc(message)}</p>
+      <div class="row" style="justify-content:flex-end;gap:10px;flex-wrap:wrap">
+        <button class="btn" type="button" data-ask="0">${esc(cancel)}</button>
+        <button class="btn ${danger ? 'danger' : 'pri'}" type="button" data-ask="1">${esc(ok)}</button>
+      </div>`);
+    const finish = (value) => { if (done) return; done = true; m.remove(); resolve(value); };
+    m.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-ask]');
+      if (b) finish(b.dataset.ask === '1');
+      else if (e.target === m) finish(false);
+    });
+    new MutationObserver((_, obs) => { if (!m.isConnected) { obs.disconnect(); finish(false); } }).observe(document.body, { childList: true });
+    m.querySelector('[data-ask="1"]').focus();
+  });
+}
+
 async function refreshCredits() {
   try { const c = await api('credits'); $('#credits').textContent = `${c.balance} kredit`; } catch { /* ignore */ }
 }
@@ -229,9 +250,10 @@ function demoCard(st) {
 }
 function bindDemo() {
   $('#demo-seed')?.addEventListener('click', (e) => busy(e.currentTarget, async () => { await api('demo', { method: 'POST' }); toast('Test məlumatları yaradıldı'); route(); }));
-  $('#demo-clear')?.addEventListener('click', (e) => {
-    if (!confirm('Bütün test (DEMO) vakansiya, namizəd və işçilər, onlara bağlı test/müsahibə nəticələri ilə birlikdə silinəcək. Davam edilsin?')) return;
-    busy(e.currentTarget, async () => { const r = await api('demo', { method: 'DELETE' }); toast(`${r.removed} test qeydi silindi`); route(); });
+  $('#demo-clear')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (!await ask('Bütün test (DEMO) vakansiya, namizəd və işçilər, onlara bağlı test/müsahibə nəticələri ilə birlikdə silinəcək. Davam edilsin?', { ok: 'Sil', danger: true })) return;
+    busy(btn, async () => { const r = await api('demo', { method: 'DELETE' }); toast(`${r.removed} test qeydi silindi`); route(); });
   });
 }
 
@@ -416,8 +438,8 @@ async function viewAggregator() {
     toast(`Axın yoxlanıldı: ${result.imported} yeni, ${result.updated} yeniləndi, ${result.skipped} ötürüldü`);
     route();
   })));
-  $$('[data-disable-source]').forEach((button) => button.addEventListener('click', () => {
-    if (!confirm('Mənbə dayandırılacaq və onun elanları ictimai lentdən çıxacaq. Davam edilsin?')) return;
+  $$('[data-disable-source]').forEach((button) => button.addEventListener('click', async () => {
+    if (!await ask('Mənbə dayandırılacaq və onun elanları ictimai lentdən çıxacaq. Davam edilsin?', { ok: 'Dayandır', danger: true })) return;
     busy(button, async () => { await api(`aggregator/sources/${button.dataset.disableSource}`, { method: 'DELETE' }); toast('Mənbə dayandırıldı'); route(); });
   }));
   $('#crawler-claim')?.addEventListener('click', (event) => busy(event.currentTarget, async () => {
@@ -425,9 +447,9 @@ async function viewAggregator() {
     toast(`Bağlandı: ${result.published?.created ?? 0} elan moderasiya növbəsinə əlavə edildi`);
     route();
   }));
-  $$('[data-bulk-source]').forEach((button) => button.addEventListener('click', () => {
+  $$('[data-bulk-source]').forEach((button) => button.addEventListener('click', async () => {
     const approve = button.dataset.status === 'approved';
-    if (!confirm(approve ? 'Bu mənbədən gözləyən bütün elanlar ictimai lentə çıxacaq. Davam edilsin?' : 'Bu mənbədən gözləyən bütün elanlar rədd ediləcək. Davam edilsin?')) return;
+    if (!await ask(approve ? 'Bu mənbədən gözləyən bütün elanlar ictimai lentə çıxacaq. Davam edilsin?' : 'Bu mənbədən gözləyən bütün elanlar rədd ediləcək. Davam edilsin?', approve ? { ok: 'Təsdiqlə' } : { ok: 'Rədd et', danger: true })) return;
     busy(button, async () => {
       const result = await api('aggregator/crawler/bulk-moderation', { method: 'POST', body: { source: button.dataset.bulkSource, status: button.dataset.status } });
       toast(`${result.changed} elan ${approve ? 'təsdiqləndi' : 'rədd edildi'}`);
@@ -491,7 +513,7 @@ function vacancyEditor(v) {
     body.requirements = body.requirements.split('\n');
     busy(e.submitter, async () => {
       const bias = await api('vacancies/bias-check', { method: 'POST', body: { text: `${body.title}\n${body.description}\n${body.requirements.join('\n')}` } });
-      if (bias.flags.length && !confirm(`Diqqət — ayrı-seçkilik riski:\n${bias.flags.map((f) => `• "${f.phrase}" — ${f.issue}`).join('\n')}\n\nYenə də saxlanılsın?`)) return;
+      if (bias.flags.length && !await ask(`Diqqət — ayrı-seçkilik riski:\n${bias.flags.map((f) => `• "${f.phrase}" — ${f.issue}`).join('\n')}\n\nYenə də saxlanılsın?`)) return;
       await api(v.id ? `vacancies/${v.id}` : 'vacancies', { method: v.id ? 'PUT' : 'POST', body });
       m.remove(); toast('Vakansiya saxlanıldı'); route();
     });
@@ -673,9 +695,10 @@ async function candidateDetail(cid, vacancyId = null) {
   $$('[data-score]', m).forEach((b) => b.addEventListener('click', () => showScore(b.dataset.score)));
   $('#cd-score', m).addEventListener('click', (e) => busy(e.currentTarget, async () => { const s = await api(`candidates/${cid}/score`, { method: 'POST', body: { vacancy_id: $('#cd-vac', m).value } }); await showScore(s.id); toast(`Bal: ${s.score}/100`); }));
   $('#cd-consent', m).addEventListener('change', async (e) => { await api(`candidates/${cid}/consent`, { method: 'PUT', body: { consent_matching: e.target.checked } }); toast('Razılıq yeniləndi'); });
-  $('#cd-del', m).addEventListener('click', (e) => {
-    if (!confirm('Namizədin CV-si, balları, müsahibələri və hesabatları birdəfəlik silinəcək. Bu əməliyyat geri qaytarıla bilməz. Davam edilsin?')) return;
-    busy(e.currentTarget, async () => { await api(`candidates/${cid}`, { method: 'DELETE' }); m.remove(); toast('Silindi'); route(); });
+  $('#cd-del', m).addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (!await ask('Namizədin CV-si, balları, müsahibələri və hesabatları birdəfəlik silinəcək. Bu əməliyyat geri qaytarıla bilməz. Davam edilsin?', { ok: 'Sil', danger: true })) return;
+    busy(btn, async () => { await api(`candidates/${cid}`, { method: 'DELETE' }); m.remove(); toast('Silindi'); route(); });
   });
   if (c.scores[0]) showScore(c.scores.find((s) => s.vacancy_id === vacancyId)?.id || c.scores[0].id);
   candidateP2($('#cd-p2', m), c, vacs, () => $('#cd-vac', m).value);
@@ -1014,15 +1037,16 @@ async function viewSettings() {
   bindDemo();
   if ($('#st-email')) emailSettings($('#st-email')).catch((e) => { $('#st-email').innerHTML = `<div class="empty"><b>E-poçt</b>${esc(e.message)}</div>`; });
   $('#st-limit-save').addEventListener('click', (e) => busy(e.currentTarget, async () => { await api('settings/limits', { method: 'PUT', body: { monthly_credit_limit: $('#st-limit').value } }); toast('Limit saxlanıldı'); ME = await api('me'); }));
-  $('#st-key').addEventListener('click', (e) => {
-    if (ME.company.api_key_prefix && !confirm('Köhnə açar dərhal etibarsız olacaq. Davam edilsin?')) return;
-    busy(e.currentTarget, async () => { const k = await api('settings/api-key', { method: 'POST' }); $('#st-key-out').innerHTML = `<div class="notice g" style="margin-top:10px"><b>Yeni açar:</b><br><span class="mono" style="word-break:break-all">${esc(k.api_key)}</span><br>${esc(k.note)}</div>`; ME = await api('me'); });
+  $('#st-key').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (ME.company.api_key_prefix && !await ask('Köhnə açar dərhal etibarsız olacaq. Davam edilsin?')) return;
+    busy(btn, async () => { const k = await api('settings/api-key', { method: 'POST' }); $('#st-key-out').innerHTML = `<div class="notice g" style="margin-top:10px"><b>Yeni açar:</b><br><span class="mono" style="word-break:break-all">${esc(k.api_key)}</span><br>${esc(k.note)}</div>`; ME = await api('me'); });
   });
   $('#st-team')?.addEventListener('submit', (e) => { e.preventDefault(); busy(e.submitter, async () => { const r = await api('team', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast(r.emailed ? 'İstifadəçi əlavə edildi, dəvət məktubu göndərildi' : 'İstifadəçi əlavə edildi'); route(); }); });
 }
 
 // P2/P3 modulları (p2p3.js) üçün ortaq köməkçilər
 const getME = () => ME;
-export { API, $, $$, esc, fmtDate, STAGE, REC, api, toast, busy, cost, ring, scoreBadge, hero, disclaimer, modal, canEdit, route, getME, candidateDetail, refreshBell };
+export { API, $, $$, esc, fmtDate, STAGE, REC, api, toast, busy, cost, ring, scoreBadge, hero, disclaimer, modal, ask, canEdit, route, getME, candidateDetail, refreshBell };
 
 boot();

@@ -1,5 +1,5 @@
 // Reedup AI — P2/P3 HR paneli səhifələri. Hər düymə real API əməliyyatına bağlıdır; AI nəticələri tövsiyədir, qərarı HR verir.
-import { API, $, $$, esc, fmtDate, STAGE, api, toast, busy, cost, ring, scoreBadge, hero, disclaimer, modal, canEdit, route, getME, candidateDetail } from './app.js';
+import { API, $, $$, esc, fmtDate, STAGE, api, toast, busy, cost, ring, scoreBadge, hero, disclaimer, modal, ask, canEdit, route, getME, candidateDetail } from './app.js';
 
 // ---------- Ortaq köməkçilər ----------
 const opts = (list, sel, label = (x) => x.title, val = (x) => x.id) => list.map((x) => `<option value="${esc(val(x))}" ${val(x) === sel ? 'selected' : ''}>${esc(label(x))}</option>`).join('');
@@ -97,7 +97,7 @@ async function testDetail(tid) {
   const save = () => api(`assessments/tests/${tid}`, { method: 'PUT', body: { title: $('#td-title', m).value, time_limit_min: Number($('#td-time', m).value), items: collect() } });
   $('#td-save', m)?.addEventListener('click', (e) => busy(e.currentTarget, async () => { await save(); toast('Saxlanıldı'); }));
   $('#td-approve', m)?.addEventListener('click', (e) => busy(e.currentTarget, async () => { await save(); await api(`assessments/tests/${tid}/approve`, { method: 'POST' }); toast('Test təsdiqləndi'); m.remove(); route(); }));
-  $('#td-arch', m)?.addEventListener('click', (e) => { if (!confirm('Test arxivə göndərilsin?')) return; busy(e.currentTarget, async () => { await api(`assessments/tests/${tid}`, { method: 'DELETE' }); m.remove(); route(); }); });
+  $('#td-arch', m)?.addEventListener('click', async (e) => { const btn = e.currentTarget; if (!await ask('Test arxivə göndərilsin?')) return; busy(btn, async () => { await api(`assessments/tests/${tid}`, { method: 'DELETE' }); m.remove(); route(); }); });
 }
 
 async function inviteDetail(iid) {
@@ -202,7 +202,7 @@ async function viewSalary(sub) {
   $('#sl-run').addEventListener('click', (e) => busy(e.currentTarget, async () => { $('#sl-out').innerHTML = render(await api(`salary/recommend?${q()}`)); }));
   $('#sl-ai').addEventListener('click', (e) => busy(e.currentTarget, async () => { $('#sl-out').innerHTML = render(await api('salary/explain', { method: 'POST', body: { vacancy_id: $('#sl-vac').value, candidate_id: $('#sl-cand').value || null } })); }));
   $('#band-form').addEventListener('submit', (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('salary/bands', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); toast('Əlavə edildi'); location.hash = '#/salary/bands'; route(); }); });
-  $$('[data-del-band]').forEach((b) => b.addEventListener('click', () => { if (!confirm('Diapazon silinsin?')) return; busy(b, async () => { await api(`salary/bands/${b.dataset.delBand}`, { method: 'DELETE' }); route(); }); }));
+  $$('[data-del-band]').forEach((b) => b.addEventListener('click', async () => { if (!await ask('Diapazon silinsin?')) return; busy(b, async () => { await api(`salary/bands/${b.dataset.delBand}`, { method: 'DELETE' }); route(); }); }));
   async function loadBudget() {
     const bd = await api('salary/budget');
     $('#sl-budget').innerHTML = `<div class="grid-3"><div class="kpi"><small>Aylıq fond (orta)</small><b>${money(bd.monthly.midpoint)}</b><span>${money(bd.monthly.min)} – ${money(bd.monthly.max)}</span></div><div class="kpi"><small>İllik fond (orta)</small><b>${money(bd.annual.midpoint)}</b><span>${money(bd.annual.min)} – ${money(bd.annual.max)}</span></div><div class="kpi"><small>Daxil edilməyən</small><b>${bd.excluded.length}</b><span>məlumat yoxdur</span></div></div>
@@ -287,7 +287,7 @@ async function referenceDetail(id) {
     $('#rd-out', m).innerHTML = `${linkBox(out.link, out.emailed ? 'E-poçt göndərildi. Link:' : 'Referans şəxs üçün link')}<label class="f">Məktub mövzusu</label><input type="text" readonly value="${esc(out.email.subject)}"><label class="f">Məktub mətni</label><textarea readonly style="min-height:160px">${esc(out.email.body)}</textarea>`;
   }));
   $('#rd-rep', m)?.addEventListener('click', (e) => busy(e.currentTarget, async () => { await api(`references/${id}/report`, { method: 'POST' }); m.remove(); referenceDetail(id); }));
-  $('#rd-cancel', m)?.addEventListener('click', (e) => { if (!confirm('Sorğu ləğv edilsin? Linklər etibarsız olacaq.')) return; busy(e.currentTarget, async () => { await api(`references/${id}/cancel`, { method: 'POST' }); m.remove(); route(); }); });
+  $('#rd-cancel', m)?.addEventListener('click', async (e) => { const btn = e.currentTarget; if (!await ask('Sorğu ləğv edilsin? Linklər etibarsız olacaq.')) return; busy(btn, async () => { await api(`references/${id}/cancel`, { method: 'POST' }); m.remove(); route(); }); });
 }
 
 // =====================================================================
@@ -408,7 +408,7 @@ async function onboardingPane(e) {
   });
   $('#ob-save')?.addEventListener('click', (ev2) => busy(ev2.currentTarget, async () => { await api(`employees/${e.id}/onboarding`, { method: 'PUT', body: collect() }); toast('Saxlanıldı'); employeeDetail(e.id, 'onboarding'); }));
   $('#ob-done')?.addEventListener('click', (ev2) => busy(ev2.currentTarget, async () => { await api(`employees/${e.id}/onboarding`, { method: 'PUT', body: collect(o.status === 'completed' ? 'active' : 'completed') }); employeeDetail(e.id, 'onboarding'); }));
-  $('#ob-regen')?.addEventListener('click', (ev2) => { if (!confirm('Mövcud plan və qeyd olunmuş tapşırıqlar yeni planla əvəz olunacaq. Davam edilsin?')) return; busy(ev2.currentTarget, async () => { await api(`employees/${e.id}/onboarding`, { method: 'POST', body: {} }); employeeDetail(e.id, 'onboarding'); }); });
+  $('#ob-regen')?.addEventListener('click', async (ev2) => { const btn = ev2.currentTarget; if (!await ask('Mövcud plan və qeyd olunmuş tapşırıqlar yeni planla əvəz olunacaq. Davam edilsin?')) return; busy(btn, async () => { await api(`employees/${e.id}/onboarding`, { method: 'POST', body: {} }); employeeDetail(e.id, 'onboarding'); }); });
   $('#ob-eval')?.addEventListener('click', (ev2) => busy(ev2.currentTarget, async () => { await api(`employees/${e.id}/onboarding`, { method: 'PUT', body: collect() }); await api(`employees/${e.id}/onboarding/evaluate`, { method: 'POST', body: { manager_notes: $('#ob-mn').value } }); employeeDetail(e.id, 'onboarding'); }));
 }
 
@@ -461,7 +461,7 @@ async function performancePane(e) {
   };
   $('#goal-form')?.addEventListener('submit', (ev) => { ev.preventDefault(); const f = Object.fromEntries(new FormData(ev.target)); busy(ev.submitter, async () => { await api(`employees/${e.id}/goals`, { method: 'POST', body: { ...f, direction: f.down ? 'down' : 'up' } }); performancePane(e); }); });
   $$('[data-actual]', box).forEach((inp) => inp.addEventListener('change', async () => { const g = p.goals.find((x) => x.id === inp.dataset.actual); try { await api(`employees/${e.id}/goals/${g.id}`, { method: 'PUT', body: { ...g, actual: inp.value } }); performancePane(e); } catch (err) { toast(err.message, true); } }));
-  $$('[data-gdel]', box).forEach((b) => b.addEventListener('click', () => { if (!confirm('Məqsəd silinsin?')) return; busy(b, async () => { await api(`employees/${e.id}/goals/${b.dataset.gdel}`, { method: 'DELETE' }); performancePane(e); }); }));
+  $$('[data-gdel]', box).forEach((b) => b.addEventListener('click', async () => { if (!await ask('Məqsəd silinsin?')) return; busy(b, async () => { await api(`employees/${e.id}/goals/${b.dataset.gdel}`, { method: 'DELETE' }); performancePane(e); }); }));
   $('#pa-run')?.addEventListener('click', (ev) => busy(ev.currentTarget, async () => { showReview(await api(`employees/${e.id}/performance/analyze`, { method: 'POST', body: { period: $('#pa-period').value, manager_note: $('#pa-note').value } })); }));
   $$('[data-rev]', box).forEach((b) => b.addEventListener('click', () => busy(b, async () => showReview(await api(`performance/reviews/${b.dataset.rev}`)))));
 }
@@ -474,9 +474,9 @@ async function profilePane(e) {
     <button class="btn pri sm" style="margin-top:12px" ${canEdit() ? '' : 'disabled'}>Yadda saxla</button></form>
     ${canEdit() ? `<h3>Ayrılma</h3><div class="row">${e.status === 'active' ? `<button class="btn sm" id="pf-exit">Exit interview linki yarat ${cost('exit_interview')}</button><button class="btn sm" id="pf-left">Ayrılmış kimi qeyd et</button>` : `<span class="muted small">Ayrılma tarixi: ${fmtDate(e.left_at)}</span>`}<button class="btn sm danger" id="pf-del">İşçi məlumatlarını sil</button></div><div id="pf-out"></div>` : ''}`;
   $('#pf').addEventListener('submit', (ev) => { ev.preventDefault(); busy(ev.submitter, async () => { await api(`employees/${e.id}`, { method: 'PUT', body: Object.fromEntries(new FormData(ev.target)) }); toast('Saxlanıldı'); employeeDetail(e.id, 'profile'); }); });
-  $('#pf-left')?.addEventListener('click', (ev) => { if (!confirm('İşçi ayrılmış kimi qeyd edilsin?')) return; busy(ev.currentTarget, async () => { await api(`employees/${e.id}/left`, { method: 'POST', body: {} }); employeeDetail(e.id, 'profile'); }); });
+  $('#pf-left')?.addEventListener('click', async (ev) => { const btn = ev.currentTarget; if (!await ask('İşçi ayrılmış kimi qeyd edilsin?')) return; busy(btn, async () => { await api(`employees/${e.id}/left`, { method: 'POST', body: {} }); employeeDetail(e.id, 'profile'); }); });
   $('#pf-exit')?.addEventListener('click', (ev) => exitCreateModal(e));
-  $('#pf-del')?.addEventListener('click', (ev) => { if (!confirm('İşçinin profili, onboarding, təlim və performans məlumatları birdəfəlik silinəcək. Davam edilsin?')) return; busy(ev.currentTarget, async () => { await api(`employees/${e.id}`, { method: 'DELETE' }); location.hash = '#/employees'; }); });
+  $('#pf-del')?.addEventListener('click', async (ev) => { const btn = ev.currentTarget; if (!await ask('İşçinin profili, onboarding, təlim və performans məlumatları birdəfəlik silinəcək. Davam edilsin?')) return; busy(btn, async () => { await api(`employees/${e.id}`, { method: 'DELETE' }); location.hash = '#/employees'; }); });
 }
 
 // =====================================================================
@@ -516,7 +516,7 @@ async function materialModal(mid, emps) {
     <div class="row" style="margin-top:12px">${canEdit() ? `<button class="btn sm" id="mm-save">Yadda saxla</button><div class="row"><input type="number" id="mm-n" min="3" max="25" value="10" style="width:80px"><button class="btn pri sm" id="mm-test">Bilik testi yarat ${cost('knowledge_test')}</button></div><button class="btn sm danger" id="mm-del">Sil</button>` : ''}</div>`);
   $('#mm-save', m)?.addEventListener('click', (e) => busy(e.currentTarget, async () => { await api(`training/materials/${mid}`, { method: 'PUT', body: { title: mt.title, topic: mt.topic, level: mt.level, content: $('#mm-c', m).value } }); toast('Saxlanıldı'); }));
   $('#mm-test', m)?.addEventListener('click', (e) => busy(e.currentTarget, async () => { const t = await api(`training/materials/${mid}/test`, { method: 'POST', body: { count: Number($('#mm-n', m).value) } }); m.remove(); knowledgeTestModal(t.id, emps); }));
-  $('#mm-del', m)?.addEventListener('click', (e) => { if (!confirm('Material silinsin?')) return; busy(e.currentTarget, async () => { await api(`training/materials/${mid}`, { method: 'DELETE' }); m.remove(); route(); }); });
+  $('#mm-del', m)?.addEventListener('click', async (e) => { const btn = e.currentTarget; if (!await ask('Material silinsin?')) return; busy(btn, async () => { await api(`training/materials/${mid}`, { method: 'DELETE' }); m.remove(); route(); }); });
 }
 
 async function knowledgeTestModal(tid, emps) {
@@ -643,7 +643,7 @@ async function viewCareer(pre) {
     const out = await api('career', { method: 'POST', body: { candidate_id: $('#cr-cand').value, target_role: $('#cr-role').value, credit_cap: Number($('#cr-cap').value), expires_days: Number($('#cr-exp').value) } });
     $('#cr-out').innerHTML = linkBox(out.link, 'Portal linki hazırdır', '— namizədə göndərin');
   }));
-  $$('[data-rv]').forEach((b) => b.addEventListener('click', () => { if (!confirm('Link ləğv edilsin?')) return; busy(b, async () => { await api(`career/${b.dataset.rv}/revoke`, { method: 'POST' }); route(); }); }));
+  $$('[data-rv]').forEach((b) => b.addEventListener('click', async () => { if (!await ask('Link ləğv edilsin?')) return; busy(b, async () => { await api(`career/${b.dataset.rv}/revoke`, { method: 'POST' }); route(); }); }));
 }
 
 // =====================================================================
