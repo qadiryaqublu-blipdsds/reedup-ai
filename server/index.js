@@ -11,6 +11,7 @@ import { buildRouter, errorHandler } from './routes.js';
 import { startScheduler } from './modules/automation.js';
 import { startScheduler as startAggregatorScheduler } from './modules/job-aggregator.js';
 import { startMailbox } from './modules/mailbox.js';
+import { startCrawlerScheduler } from './crawler/engine.js';
 
 assertProductionConfig();
 
@@ -101,4 +102,5 @@ app.listen(config.port, () => {
   startScheduler();
   startAggregatorScheduler();
   startMailbox();
+  startCrawlerScheduler();
 });

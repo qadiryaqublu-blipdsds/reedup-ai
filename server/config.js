@@ -127,6 +127,32 @@ export const config = {
   automation: {
     intervalMin: num('AUTOMATION_INTERVAL_MIN', 15),
   },
+  // Vacancy Crawler. Default olaraq SÖNÜLÜDÜR: CRAWLER_ENABLED=true olmadan heç bir sayta sorğu getmir.
+  crawler: {
+    enabled: env('CRAWLER_ENABLED', 'false') === 'true',
+    // Gündəlik işləmə saatı (Bakı vaxtı, 0-23). Gecə — hostinqə və mənbələrə ən az yük.
+    hourBaku: num('CRAWLER_HOUR', 4),
+    // Eyni sayta iki sorğu arasında minimum fasilə (ms). robots.txt Crawl-delay daha böyükdürsə, o götürülür.
+    minDelayMs: num('CRAWLER_MIN_DELAY_MS', 2000),
+    // Bir işləmədə mənbə başına maksimum detal səhifəsi (qalanları növbəti gecə).
+    maxDetailsPerRun: num('CRAWLER_MAX_DETAILS', 200),
+    timeoutMs: num('CRAWLER_TIMEOUT_MS', 20000),
+    // Siyahıda bu qədər gün görünməyən elan bağlanmış sayılır
+    missingDays: num('CRAWLER_MISSING_DAYS', 3),
+    // Ardıcıl bu qədər uğursuz işləmədən sonra mənbə dayandırılır
+    maxConsecutiveErrors: num('CRAWLER_MAX_ERRORS', 3),
+    // İdarəetmə API açarı (x-crawler-key başlığı). Boşdursa, idarəetmə API bağlıdır.
+    adminKey: env('CRAWLER_ADMIN_KEY', ''),
+    // Vergüllə: bu domenlər heç vaxt toplanmır (sayt sahibi imtina etdikdə)
+    optOutDomains: env('CRAWLER_OPTOUT_DOMAINS', '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+    contactUrl: env('CRAWLER_CONTACT_URL', ''),
+    softon: {
+      key: env('SOFTON_API_KEY', ''),
+      baseUrl: env('SOFTON_BASE_URL', 'https://api.softon.dev/v1'),
+      // Pulsuz plan ayda 100 sorğu verir: gündə 3 sorğu ≈ ayda 90.
+      maxRequestsPerRun: num('SOFTON_MAX_REQUESTS_PER_RUN', 3),
+    },
+  },
   aggregator: {
     intervalMin: num('AGGREGATOR_INTERVAL_MIN', 15),
   },

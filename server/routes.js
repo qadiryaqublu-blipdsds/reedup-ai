@@ -22,6 +22,7 @@ import * as whatsapp from './modules/whatsapp.js';
 import * as livekit from './modules/livekit.js';
 import * as aggregator from './modules/job-aggregator.js';
 import * as ext from './routes-ext.js';
+import { mountCrawler } from './crawler/routes.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -130,6 +131,8 @@ export function buildRouter() {
   r.post('/public/interviews/:token/submit', publicLimiter, wrap(async (req, res) => res.json(await iv.submitInterview(req.params.token, req.body?.answers))));
 
   ext.mountPublic(r);
+  // Vacancy Crawler idarəetməsi (öz açarı ilə: x-crawler-key)
+  mountCrawler(r);
 
   // ---------- İnteqrasiya API (mövcud Reedup backend-i üçün, X-Api-Key) ----------
   const integ = express.Router();
