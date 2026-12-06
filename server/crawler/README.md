@@ -21,7 +21,7 @@ Hər işləmədən sonra birləşdirilmiş vakansiyalar `CRAWLER_COMPANY_ID` şi
 
 ## Nə vaxt işləyir
 - Hər gün `CRAWLER_HOUR` (Bakı vaxtı) saatından sonra bir dəfə. Server o saatda yenidən başlasa, toplama elə həmin gün sonra aparılır.
-- Panelde **Aqreqator → Avtomatik toplayıcı → "İndi topla"** düyməsi ilə əl ilə (ən tez 30 dəqiqədən bir).
+- Paneldə **Aqreqator → Avtomatik toplayıcı → "İndi topla"** düyməsi ilə əl ilə (ən tez 30 dəqiqədən bir).
 - Panel hər mənbənin son işləməsini göstərir: nə vaxt olub, neçə elan tapılıb, neçəsi yenidir, xəta olubsa hansı.
 
 ## Qoruyucu qaydalar (mənbə avtomatik dayandırılır)
