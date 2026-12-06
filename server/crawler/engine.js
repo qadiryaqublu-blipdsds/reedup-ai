@@ -53,7 +53,7 @@ function syncSource(c) {
   } else if (c.tos?.allowed !== false && s.status === 'paused_tos') {
     setStatus(c.id, 'active', null); // yazılı icazə alınıb, connector faylında tos.allowed = true edilib
   }
-  run("UPDATE crawl_sources SET name = ?, updated_at = datetime('now') WHERE id = ?", c.name || c.id, c.id);
+  run("UPDATE crawl_sources SET name = ?, ai_allowed = CASE WHEN ? THEN 0 ELSE ai_allowed END, updated_at = datetime('now') WHERE id = ?", c.name || c.id, c.aiAllowed === false ? 1 : 0, c.id);
 }
 
 export function setStatus(sourceId, status, reason, pausedUntil = null) {
@@ -113,6 +113,12 @@ export async function runSource(sourceId, { trigger = 'manual', maxDetails = con
       const ex = getPosting(sourceId, item.externalId);
       // Dəyişməyib, əhatədən kənardır və ya silinməsi tələb olunub — yenidən yükləmə
       if (ex && ((item.lastmod && ex.list_lastmod === item.lastmod) || (ex.status === 'removed' && (!item.lastmod || ex.closed_reason === 'removal_request')))) {
+        touchPosting(ex.id);
+        continue;
+      }
+      // lastmod verməyən saytlar: aktiv elan son refreshDays gündə yüklənibsə, yenidən yükləmə
+      if (ex && !item.lastmod && c.refreshDays && ex.status === 'active' && ex.fetched_at
+        && Date.now() - new Date(ex.fetched_at.replace(' ', 'T') + 'Z').getTime() < c.refreshDays * 86400000) {
         touchPosting(ex.id);
         continue;
       }

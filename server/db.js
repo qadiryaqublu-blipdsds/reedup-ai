@@ -302,6 +302,10 @@ const MIGRATIONS = [
   );
   CREATE TABLE crawl_meta (key TEXT PRIMARY KEY, value TEXT);
   `,
+  // 6 — Crawler: elan səhifəsinin son dəfə yükləndiyi vaxt (lastmod verməyən saytlarda hər gecə yenidən yükləməmək üçün)
+  `
+  ALTER TABLE crawl_postings ADD COLUMN fetched_at TEXT;
+  `,
 ];
 
 export const mediaDir = path.join(config.dataDir, 'media');

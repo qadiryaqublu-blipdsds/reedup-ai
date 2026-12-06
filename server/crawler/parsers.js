@@ -1,6 +1,6 @@
 // Ümumi oxuyucular: sitemap.xml və schema.org JobPosting (JSON-LD). Əksər vakansiya saytları hər ikisini dərc edir,
 // buna görə yeni connector çox vaxt yalnız konfiqurasiyadan ibarət olur.
-import { decodeEntities } from './normalize.js';
+import { decodeEntities, htmlToText } from './normalize.js';
 
 // <urlset> → [{ url, lastmod }], <sitemapindex> → { index: [url, ...] }
 export function parseSitemap(xml = '') {
@@ -61,4 +61,44 @@ export function fromJobPosting(jp) {
     validThrough: jp.validThrough || null,
     originUrl: jp.applicationContact?.url || null,
   };
+}
+
+// ---------- Sadə HTML köməkçiləri (JSON-LD verməyən saytlar üçün) ----------
+
+// Regex-in 1-ci qrupu → təmiz mətn (tapılmadısa null)
+export function pick(html, re) {
+  const m = String(html).match(re);
+  if (!m) return null;
+  const t = htmlToText(m[1]);
+  return t || null;
+}
+// Regex-in 1-ci qrupu → xam HTML (təsvir üçün)
+export function pickHtml(html, re) {
+  const m = String(html).match(re);
+  return m ? m[1] : null;
+}
+// <meta property|name="..." content="...">
+export function meta(html, key) {
+  const k = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = String(html).match(new RegExp(`<meta[^>]+(?:property|name)=["']${k}["'][^>]*content=["']([^"']*)["']`, 'i'))
+    || String(html).match(new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]*(?:property|name)=["']${k}["']`, 'i'));
+  return m ? decodeEntities(m[1]).trim() : null;
+}
+// Səhifədəki bütün uyğun linklər (təkrarsız, mütləq ünvan)
+export function links(html, re, baseUrl) {
+  const out = new Map();
+  for (const m of String(html).matchAll(re)) {
+    const url = new URL(decodeEntities(m[1]), baseUrl).href;
+    if (!out.has(url)) out.set(url, m);
+  }
+  return out;
+}
+// "dd-mm-yyyy" və ya "yyyy-mm-dd" → ISO
+export function parseDate(s) {
+  if (!s) return null;
+  let m = String(s).match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}T00:00:00+04:00`;
+  m = String(s).match(/(\d{2})[-./](\d{2})[-./](\d{4})/);
+  if (m) return `${m[3]}-${m[2]}-${m[1]}T00:00:00+04:00`;
+  return null;
 }

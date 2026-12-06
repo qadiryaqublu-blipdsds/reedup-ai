@@ -25,7 +25,8 @@ export function htmlToText(html = '') {
 }
 
 // Şəxsi məlumat: e-poçt, telefon, WhatsApp/Telegram linkləri saxlanılmır — namizəd mənbə linkinə yönləndirilir.
-const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+// @ olan istənilən söz — səhv yazılmış ünvanlar da (məs. "ad@sayt,az")
+const EMAIL = /[^\s<>()"'[\]]+@[^\s<>()"'[\]]+/g;
 const PHONE = /(?:\+?\s?994|\b0)[\s\-().]*(?:\d[\s\-().]*){8,9}\d?\b|\b\d{3}[\s-]\d{3}[\s-]\d{2}[\s-]\d{2}\b|\b\d{2}[\s-]\d{3}[\s-]\d{2}[\s-]\d{2}\b/g;
 const MESSENGER = /\b(?:https?:\/\/)?(?:wa\.me|api\.whatsapp\.com|t\.me|telegram\.me)\/\S+/gi;
 export function stripContacts(text = '') {

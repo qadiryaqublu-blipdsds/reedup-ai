@@ -42,12 +42,21 @@ Başqa quruluşlu saytlar üçün obyekt özü `{ id, name, homepage, tos, list(
 **Connector-u aktiv etməzdən əvvəl saytın robots.txt faylını və istifadə şərtlərini yoxlayın.**
 
 ## Mənbələrin vəziyyəti (2026-12-06)
-| Connector | Vəziyyət | Səbəb |
+| Connector | Vəziyyət | Səbəb / qeyd |
 |---|---|---|
 | softon | aktiv (`SOFTON_API_KEY` lazımdır) | Rəsmi API. Pulsuz planda gündə 3 sorğu |
+| smartjob | aktiv | Şərtlərdə qadağa yoxdur. Sitemap + JSON-LD (~680 elan) |
+| position | aktiv | Yalnız məxfilik siyasəti var, qadağa yoxdur. HTML (~90 elan) |
+| vakansiya | aktiv, `ai_allowed = 0` | Qaydalarda qadağa yoxdur. robots.txt-də `ai-train=no` |
+| jobsearch | aktiv | Şərtlər səhifəsi yoxdur. Yalnız ictimai HTML, daxili API istifadə edilmir |
 | boss | `paused_tos` | Şərtlər §8.3 avtomatik girişi qadağan edir |
 | hellojob | `paused_tos` | Qaydalar bot/skript ilə toplamanı qadağan edir |
 | birjob | `paused_tos` | Şərtlər §4.10. Həmçinin `ai-train=no` |
+
+Connector yazılmayan mənbələr:
+- **busy.az, jobs.glorri.az, ejob.az:** şərtlər və ya məxfilik siyasəti avtomatik toplamağı qadağan edir.
+- **rabota.az, offer.az:** sayt açılmır.
+- **banker.az:** xəbər saytıdır, vakansiyalar məqalə kimi dərc olunur. Gələcəkdə baxıla bilər.
 
 ## İdarəetmə API
 Bütün sorğulara `x-crawler-key: <CRAWLER_ADMIN_KEY>` başlığı əlavə olunur.

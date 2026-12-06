@@ -198,3 +198,66 @@ test('Softon API: səhifələmə, sorğu limiti, su nişanı, əlaqə sahələri
   const state = JSON.parse(db.one("SELECT state FROM crawl_sources WHERE id = 'softon'").state);
   assert.equal(state.softon.watermark, '2027-01-03T00:00:00Z');
 });
+
+test('HTML connector-lar: position.az, vakansiya.az, jobsearch.az sahələri və əlaqə bölməsinin kəsilməsi', async () => {
+  const position = (await import('../server/crawler/sources/position.js')).default;
+  const vakansiya = (await import('../server/crawler/sources/vakansiya.js')).default;
+  const jobsearch = (await import('../server/crawler/sources/jobsearch.js')).default;
+
+  const p = position.normalize({ html: `<span class="vacancy-title vacancy-lang-element vacancy-az" style="display: block">Mühasib</span>
+    <span class="vacancy-company-header-title">AzServis MMC </span><span class="vacancy-date">Müddət: 2026-12-03 - 2027-01-03</span>
+    <div><b>Şəhər:</b><p><span>Bakı</span></p></div>
+    <div class="vacancy-text col-12 vacancy-lang-element vacancy-az" style="display: block"><p>Uçot aparmaq</p><h4>Oxşar vakansiyalar</h4></div>
+    <div class="vacancy-text col-12 vacancy-lang-element vacancy-ru" style="display: none"></div>` });
+  assert.equal(p.title, 'Mühasib');
+  assert.equal(p.company, 'AzServis MMC');
+  assert.equal(p.city, 'Bakı');
+  assert.equal(p.validThrough, '2027-01-03T23:59:59+04:00');
+  assert.ok(!p.descriptionHtml.includes('Oxşar'));
+
+  const v = vakansiya.normalize({ html: `<span class="jsjobs-main-page-title">Ofis Meneceri </span>
+    <span class="jsjobs-company-name"><a class="js_job_company_anchor" href="#">Rsir group</a></span></span>
+    <span class="jsjobs-location-wrap">Baku</span>
+    <div class="jsjobs-jobmore-info"><span>Təsviri</span><div>Zənglərə cavab vermək</div></div>
+    <div id="jsjobs-overview"><span class="js_job_data_title">Əlavə edilib:</span> <span class="js_job_data_value">20-11-2026</span>
+    <span class="js_job_data_title">Əmək haqqı:</span> <span class="js_job_data_value"> 500 - 800 azn </span></div>
+    <div id="jsjobs-overview"><span>Əlaqə məlumatı</span> +994 50 111 22 33</div>` });
+  assert.equal(v.title, 'Ofis Meneceri');
+  assert.equal(v.company, 'Rsir group');
+  assert.deepEqual([v.salaryMin, v.salaryMax, v.salaryCurrency], [500, 800, 'AZN']);
+  assert.equal(v.postedAt, '2026-11-20T00:00:00+04:00');
+  assert.ok(!v.descriptionHtml.includes('Əlaqə') && !v.descriptionHtml.includes('994'), 'əlaqə bölməsi oxunmur');
+  assert.equal(vakansiya.aiAllowed, false);
+
+  const j = jobsearch.normalize({ html: '<meta property="og:title" content="Servis mühəndisi - Equip Master MMC | JobSearch.az"><meta name="description" content="Qısa təsvir">' });
+  assert.deepEqual([j.title, j.company, j.description], ['Servis mühəndisi', 'Equip Master MMC', 'Qısa təsvir']);
+});
+
+test('lastmod verməyən sayt: aktiv elan refreshDays ərzində yenidən yüklənmir', async () => {
+  const { engine } = await mods();
+  const { links, pick } = await import('../server/crawler/parsers.js');
+  site.robots.e = 'User-agent: *\nAllow: /';
+  site.pages['e/list'] = `<a href="/job/5">x</a>`;
+  site.pages['e/job/5'] = '<h1>Sürücü</h1><b>Wolt</b>';
+  engine.registerConnector({
+    id: 't_html', name: 'html', homepage: `${bases.e}/`, refreshDays: 3, tos: { allowed: true },
+    async list({ fetcher }) {
+      const r = await fetcher.get(`${bases.e}/list`);
+      return { items: [...links(r.text, /href="(\/job\/(\d+))"/g, bases.e)].map(([url, m]) => ({ externalId: m[2], url, lastmod: null })), complete: true };
+    },
+    async detail({ fetcher }, item) { return { html: (await fetcher.get(item.url)).text }; },
+    normalize: ({ html }) => ({ title: pick(html, /<h1>(.*?)<\/h1>/), company: pick(html, /<b>(.*?)<\/b>/) }),
+  });
+  assert.equal((await engine.runSource('t_html')).created, 1);
+  hits.length = 0;
+  const r2 = await engine.runSource('t_html');
+  assert.equal(r2.fetched, 0);
+  assert.ok(!hits.includes('/e/job/5'));
+});
+
+test('real connector-lar: icazə verən mənbələr aktivdir, qadağan edənlər dayandırılıb', async () => {
+  const { engine } = await mods();
+  const s = Object.fromEntries((await engine.listSources()).map((x) => [x.id, x.status]));
+  for (const id of ['smartjob', 'position', 'vakansiya', 'jobsearch', 'softon']) assert.equal(s[id], 'active', id);
+  for (const id of ['boss', 'hellojob', 'birjob']) assert.equal(s[id], 'paused_tos', id);
+});

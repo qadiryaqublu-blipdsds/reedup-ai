@@ -91,6 +91,7 @@ export function savePosting(sourceId, p, { aiAllowed = 1, lastmod = null } = {})
     const status = !p.active || expired ? 'closed' : 'active';
     if (ex && ex.content_hash === p.hash && ex.status === status) {
       touchPosting(ex.id, lastmod);
+      run("UPDATE crawl_postings SET fetched_at = datetime('now') WHERE id = ?", ex.id);
       if (ex.job_id) refreshJob(ex.job_id);
       return 'unchanged';
     }
@@ -105,12 +106,12 @@ export function savePosting(sourceId, p, { aiAllowed = 1, lastmod = null } = {})
     if (ex) {
       run(`UPDATE crawl_postings SET url=?, origin_url=?, origin_name=?, job_id=?, title=?, company=?, city=?, description=?, salary_min=?, salary_max=?,
            salary_currency=?, employment_type=?, remote=?, posted_at=?, valid_through=?, list_lastmod=?, content_hash=?, ai_allowed=?, status=?, closed_reason=?,
-           last_seen_at=datetime('now'), closed_at = CASE WHEN ? = 'closed' THEN COALESCE(closed_at, datetime('now')) ELSE NULL END WHERE id = ?`,
+           last_seen_at=datetime('now'), fetched_at=datetime('now'), closed_at = CASE WHEN ? = 'closed' THEN COALESCE(closed_at, datetime('now')) ELSE NULL END WHERE id = ?`,
       ...vals, status, ex.id);
     } else {
       run(`INSERT INTO crawl_postings (url, origin_url, origin_name, job_id, title, company, city, description, salary_min, salary_max, salary_currency,
-           employment_type, remote, posted_at, valid_through, list_lastmod, content_hash, ai_allowed, status, closed_reason, closed_at, source_id, external_id)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, CASE WHEN ? = 'closed' THEN datetime('now') END, ?, ?)`,
+           employment_type, remote, posted_at, valid_through, list_lastmod, content_hash, ai_allowed, status, closed_reason, closed_at, source_id, external_id, fetched_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, CASE WHEN ? = 'closed' THEN datetime('now') END, ?, ?, datetime('now'))`,
       ...vals, status, sourceId, p.externalId);
     }
     if (jobId) refreshJob(jobId);
