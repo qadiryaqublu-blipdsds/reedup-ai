@@ -15,6 +15,7 @@ import * as analytics from './modules/analytics.js';
 import * as assistant from './modules/assistant.js';
 import * as email from './modules/email.js';
 import * as ext from './routes-ext.js';
+import { mountCrawler } from './crawler/routes.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -75,6 +76,8 @@ export function buildRouter() {
   r.post('/public/interviews/:token/submit', publicLimiter, wrap(async (req, res) => res.json(await iv.submitInterview(req.params.token, req.body?.answers))));
 
   ext.mountPublic(r);
+  // Vacancy Crawler idarəetməsi (öz açarı ilə: x-crawler-key)
+  mountCrawler(r);
 
   // ---------- İnteqrasiya API (mövcud Reedup backend-i üçün, X-Api-Key) ----------
   const integ = express.Router();

@@ -257,6 +257,51 @@ const MIGRATIONS = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (company_id, entity, entity_id)
   );
   `,
+  // 5 — Vacancy Crawler: mənbələr, işləmə tarixçəsi, mənbə elanları (posting) və birləşdirilmiş vakansiyalar (job).
+  // Şirkətlərdən (tenant) asılı deyil — ümumi bazar məlumatıdır. Əlaqə nömrəsi/e-poçt saxlanılmır.
+  `
+  CREATE TABLE crawl_sources (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused_robots','paused_tos','paused_blocked','paused_error','opt_out','disabled')),
+    status_reason TEXT, paused_until TEXT, ai_allowed INTEGER NOT NULL DEFAULT 1,
+    last_run_at TEXT, last_ok_at TEXT, last_error TEXT, consecutive_errors INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE crawl_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT NOT NULL, trigger TEXT NOT NULL DEFAULT 'schedule',
+    started_at TEXT NOT NULL DEFAULT (datetime('now')), finished_at TEXT,
+    status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running','ok','partial','stopped','error','skipped')),
+    listed INTEGER NOT NULL DEFAULT 0, fetched INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL DEFAULT 0,
+    updated INTEGER NOT NULL DEFAULT 0, closed INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, note TEXT
+  );
+  CREATE INDEX idx_crawl_runs ON crawl_runs(source_id, started_at);
+  CREATE TABLE crawl_jobs (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, title_norm TEXT NOT NULL, company TEXT, company_norm TEXT NOT NULL DEFAULT '',
+    city TEXT, city_norm TEXT NOT NULL DEFAULT '', description TEXT, salary_min REAL, salary_max REAL, salary_currency TEXT,
+    employment_type TEXT, remote INTEGER NOT NULL DEFAULT 0, posted_at TEXT, valid_through TEXT, ai_allowed INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+    sources_count INTEGER NOT NULL DEFAULT 1, first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+    last_seen_at TEXT NOT NULL DEFAULT (datetime('now')), archived_at TEXT
+  );
+  CREATE INDEX idx_crawl_jobs_match ON crawl_jobs(company_norm, city_norm, status);
+  CREATE INDEX idx_crawl_jobs_status ON crawl_jobs(status, posted_at);
+  CREATE TABLE crawl_postings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT NOT NULL, external_id TEXT NOT NULL, url TEXT NOT NULL,
+    origin_url TEXT, origin_name TEXT, job_id TEXT REFERENCES crawl_jobs(id) ON DELETE SET NULL,
+    title TEXT NOT NULL, company TEXT, city TEXT, description TEXT, salary_min REAL, salary_max REAL, salary_currency TEXT,
+    employment_type TEXT, remote INTEGER NOT NULL DEFAULT 0, posted_at TEXT, valid_through TEXT, list_lastmod TEXT,
+    content_hash TEXT NOT NULL, ai_allowed INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','closed','removed')), closed_reason TEXT,
+    first_seen_at TEXT NOT NULL DEFAULT (datetime('now')), last_seen_at TEXT NOT NULL DEFAULT (datetime('now')), closed_at TEXT,
+    UNIQUE (source_id, external_id)
+  );
+  CREATE INDEX idx_crawl_postings_job ON crawl_postings(job_id);
+  CREATE INDEX idx_crawl_postings_status ON crawl_postings(source_id, status, last_seen_at);
+  CREATE TABLE crawl_http_cache (
+    url TEXT PRIMARY KEY, etag TEXT, last_modified TEXT, status INTEGER, fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE crawl_meta (key TEXT PRIMARY KEY, value TEXT);
+  `,
 ];
 
 export const mediaDir = path.join(config.dataDir, 'media');
