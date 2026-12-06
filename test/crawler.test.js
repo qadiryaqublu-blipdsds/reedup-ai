@@ -327,3 +327,18 @@ test('gündəlik işləmə: bu gün işləyibsə və ya kilid tutulubsa ötürü
   assert.match((await engine.runDaily({ force: true })).note, /Başqa proses/);
   db.run("DELETE FROM crawl_meta WHERE key = 'lock'");
 });
+
+test('bir neçə şirkət olduqda: sahib toplayıcını bir dəfə öz şirkətinə bağlayır', async () => {
+  const { engine, db } = await mods();
+  const pub = await import('../server/crawler/publish.js');
+  db.run("INSERT INTO companies (id, name) VALUES ('co_other', 'Başqa şirkət')");
+  assert.equal(pub.targetCompanyId(), null, 'iki şirkət var — avtomatik seçilmir');
+  assert.equal((await engine.publishNow()).skipped !== undefined, true);
+  assert.ok(pub.canClaim());
+  assert.ok(pub.claimCompany('co_crawl'));
+  assert.equal(pub.targetCompanyId(), 'co_crawl');
+  assert.equal(pub.claimCompany('co_other'), false, 'ikinci dəfə bağlamaq olmur');
+  const agg = await import('../server/modules/job-aggregator.js');
+  assert.equal(agg.dashboard('co_other').crawler.linked, false);
+  assert.equal(agg.dashboard('co_crawl').crawler.claimable, false);
+});

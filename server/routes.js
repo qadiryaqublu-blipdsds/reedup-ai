@@ -23,6 +23,8 @@ import * as livekit from './modules/livekit.js';
 import * as aggregator from './modules/job-aggregator.js';
 import * as ext from './routes-ext.js';
 import { mountCrawler } from './crawler/routes.js';
+import { claimCompany as claimCrawlerCompany } from './crawler/publish.js';
+import { publishNow as publishCrawlerNow } from './crawler/engine.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -273,6 +275,12 @@ export function buildRouter() {
     audit(req, `aggregator.job.${result.status}`, 'aggregator_job', req.params.id);
     res.json(result);
   });
+  // Toplayıcı hələ heç bir şirkətə bağlı deyilsə, sahib onu öz şirkətinə bağlayır və elanlar dərhal moderasiyaya düşür
+  r.post('/aggregator/crawler/claim', requireRole('owner'), wrap(async (req, res) => {
+    if (!claimCrawlerCompany(req.companyId)) throw new HttpError(409, 'Toplayıcı artıq başqa şirkətə bağlıdır');
+    audit(req, 'aggregator.crawler.claim', 'company', req.companyId);
+    res.json({ ok: true, published: await publishCrawlerNow() });
+  }));
   // Crawler mənbəsindən gələn gözləyən vakansiyaları birdəfəlik təsdiqlə/rədd et
   r.post('/aggregator/crawler/bulk-moderation', requireRole('owner'), (req, res) => {
     const result = aggregator.bulkModerate(req.companyId, req.user.id, { crawlSource: req.body?.source, status: req.body?.status });

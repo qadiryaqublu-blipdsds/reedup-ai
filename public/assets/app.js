@@ -371,7 +371,8 @@ async function viewAggregator() {
   <section class="card" style="margin-top:20px">
     <div class="row between"><h2 style="margin:0"><span class="ic">🕷️</span>Avtomatik toplayıcı (crawler)</h2><span class="badge ${crawler.enabled ? 'g' : 'y'}">${crawler.enabled ? `hər gecə ${String(crawler.hourBaku).padStart(2, '0')}:00` : 'serverdə söndürülüb'}</span></div>
     <p class="small muted">Yalnız robots.txt və istifadə şərtləri icazə verən açıq saytlardan toplanır. Elanlar burada moderasiyaya düşür; ictimai lentdə qısa çıxarış və mənbə linki göstərilir. Şərtləri qadağan edən saytlar avtomatik dayandırılır.</p>
-    ${!crawler.linked && crawler.sources.length ? '<div class="notice" style="margin:10px 0">Toplanan vakansiyalar başqa şirkətə bağlıdır (CRAWLER_COMPANY_ID).</div>' : ''}
+    ${!crawler.linked && crawler.claimable ? '<div class="notice" style="margin:10px 0"><b>Toplanan vakansiyalar hələ heç bir şirkətə bağlı deyil.</b><br>Bağlasanız, onlar bu şirkətin moderasiya növbəsinə düşəcək.<div class="row" style="margin-top:10px"><button class="btn pri" type="button" id="crawler-claim">Toplanan elanları bu şirkətə bağla</button></div></div>' : ''}
+    ${!crawler.linked && !crawler.claimable && crawler.sources.length ? '<div class="notice" style="margin:10px 0">Toplanan vakansiyalar başqa şirkətə bağlıdır (CRAWLER_COMPANY_ID).</div>' : ''}
     ${crawler.sources.length ? `<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Mənbə</th><th>Vəziyyət</th><th>Aktiv elan</th><th>Son uğurlu</th><th>Gözləyən</th></tr></thead><tbody>${crawler.sources.map((s) => { const st = CRAWL_STATUS[s.status] || [s.status, '']; return `<tr><td><b>${esc(s.name)}</b>${s.ai_allowed ? '' : ' <span class="badge y" title="Sayt AI istifadəsinə icazə vermir">AI yox</span>'}</td><td><span class="badge ${st[1]}" title="${esc(s.status_reason || '')}">${esc(st[0])}</span>${s.last_error ? `<br><span class="small" style="color:var(--red,#c45b64)">${esc(s.last_error)}</span>` : ''}</td><td>${s.active_postings}</td><td>${fmtDate(s.last_ok_at)}</td><td>${s.pending_jobs ? `<span class="row"><button class="btn sm pri" type="button" data-bulk-source="${esc(s.id)}" data-status="approved">Hamısını təsdiqlə (${s.pending_jobs})</button><button class="btn sm danger" type="button" data-bulk-source="${esc(s.id)}" data-status="rejected">Rədd et</button></span>` : '—'}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty"><b>Toplayıcı hələ işləməyib</b>Serverdə CRAWLER_ENABLED=true olduqda ilk işləmədən sonra mənbələr burada görünəcək.</div>'}
   </section>
   <section class="card" style="margin-top:20px">
@@ -419,7 +420,12 @@ async function viewAggregator() {
     if (!confirm('Mənbə dayandırılacaq və onun elanları ictimai lentdən çıxacaq. Davam edilsin?')) return;
     busy(button, async () => { await api(`aggregator/sources/${button.dataset.disableSource}`, { method: 'DELETE' }); toast('Mənbə dayandırıldı'); route(); });
   }));
-  $('[data-bulk-source]').forEach((button) => button.addEventListener('click', () => {
+  $('#crawler-claim')?.addEventListener('click', (event) => busy(event.currentTarget, async () => {
+    const result = await api('aggregator/crawler/claim', { method: 'POST' });
+    toast(`Bağlandı: ${result.published?.created ?? 0} elan moderasiya növbəsinə əlavə edildi`);
+    route();
+  }));
+  $$('[data-bulk-source]').forEach((button) => button.addEventListener('click', () => {
     const approve = button.dataset.status === 'approved';
     if (!confirm(approve ? 'Bu mənbədən gözləyən bütün elanlar ictimai lentə çıxacaq. Davam edilsin?' : 'Bu mənbədən gözləyən bütün elanlar rədd ediləcək. Davam edilsin?')) return;
     busy(button, async () => {
@@ -428,7 +434,7 @@ async function viewAggregator() {
       route();
     });
   }));
-  $('[data-moderate]').forEach((button) => button.addEventListener('click', () => busy(button, async () => {
+  $$('[data-moderate]').forEach((button) => button.addEventListener('click', () => busy(button, async () => {
     await api(`aggregator/jobs/${button.dataset.moderate}/moderation`, { method: 'PUT', body: { status: button.dataset.status } });
     toast(button.dataset.status === 'approved' ? 'Elan ictimai lentə əlavə edildi' : button.dataset.status === 'removed' ? 'Elan lentdən çıxarıldı' : 'Elan rədd edildi');
     route();

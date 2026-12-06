@@ -7,12 +7,26 @@ import { one, all, run, id, tx } from '../db.js';
 const SOFTON = 'softon';
 const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s || null);
 
-// Crawler vakansiyalarının düşdüyü şirkət: CRAWLER_COMPANY_ID və ya bazada yeganə şirkət
+// Crawler vakansiyalarının düşdüyü şirkət, üstünlük sırası ilə:
+// 1) CRAWLER_COMPANY_ID, 2) paneldə "bu şirkətə bağla" ilə seçilmiş şirkət, 3) bazada yeganə şirkət
 export function targetCompanyId() {
   const wanted = config.crawler.companyId;
   if (wanted) return one('SELECT id FROM companies WHERE id = ?', wanted)?.id || null;
+  const claimed = one("SELECT c.id FROM crawl_meta m JOIN companies c ON c.id = m.value WHERE m.key = 'company_id'")?.id;
+  if (claimed) return claimed;
   const rows = all('SELECT id FROM companies ORDER BY created_at LIMIT 2');
   return rows.length === 1 ? rows[0].id : null;
+}
+
+// Hələ heç bir şirkət seçilməyibsə, şirkət sahibi toplayıcını öz şirkətinə bağlaya bilər (bir dəfə).
+// Sonra dəyişmək yalnız serverdə CRAWLER_COMPANY_ID ilə mümkündür.
+export function canClaim() {
+  return !config.crawler.companyId && !targetCompanyId();
+}
+export function claimCompany(companyId) {
+  if (!canClaim()) return false;
+  run("INSERT INTO crawl_meta (key, value) VALUES ('company_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", companyId);
+  return true;
 }
 
 function rightsFor(connector) {
@@ -107,6 +121,7 @@ export function crawlerSummary(companyId) {
   return {
     enabled: config.crawler.enabled,
     linked: targetCompanyId() === companyId,
+    claimable: canClaim(),
     hourBaku: config.crawler.hourBaku,
     sources,
   };
