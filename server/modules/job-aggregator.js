@@ -10,16 +10,25 @@ const MAX_JOB_AGE_DAYS = 30;
 const REQUEST_TIMEOUT_MS = 12000;
 const USER_AGENT = 'ReedupAggregator/1.0';
 
+// restricted: saytın istifadə şərtləri avtomatik toplamanı qadağan edir (2026-12-06 yoxlanıb, bax server/crawler/sources).
+// Belə mənbə yalnız "Yazılı tərəfdaşlıq/icazə" əsası ilə qoşula və yoxlanıla bilər.
 export const SOURCE_CATALOG = Object.freeze([
-  { key: 'boss_az', name: 'Boss.az', host: 'boss.az', website: 'https://boss.az/' },
   { key: 'jobsearch_az', name: 'Jobsearch.az', host: 'jobsearch.az', website: 'https://jobsearch.az/' },
   { key: 'job_az', name: 'Job.az', host: 'job.az', website: 'https://job.az/' },
   { key: 'rabota_az', name: 'Rabota.az', host: 'rabota.az', website: 'https://rabota.az/' },
   { key: 'offer_az', name: 'Offer.az', host: 'offer.az', website: 'https://offer.az/' },
-  { key: 'hellojob_az', name: 'HelloJob.az', host: 'hellojob.az', website: 'https://www.hellojob.az/' },
   { key: 'ejob_az', name: 'eJob.az', host: 'ejob.az', website: 'https://ejob.az/' },
   { key: 'busy_az', name: 'Busy.az', host: 'busy.az', website: 'https://busy.az/' },
+  {
+    key: 'boss_az', name: 'Boss.az', host: 'boss.az', website: 'https://boss.az/', restricted: true,
+    termsUrl: 'https://boss.az/pages/terms-conditions', restrictionNote: 'İstifadə şərtləri §8.3 avtomatik proqramlarla girişi qadağan edir',
+  },
+  {
+    key: 'hellojob_az', name: 'HelloJob.az', host: 'hellojob.az', website: 'https://www.hellojob.az/', restricted: true,
+    termsUrl: 'https://www.hellojob.az/page/qaydalar', restrictionNote: 'Qaydalar məlumatların bot/skript ilə toplanmasını qadağan edir',
+  },
 ]);
+const WRITTEN_ONLY = 'Bu saytın şərtləri avtomatik toplamanı qadağan edir — yalnız yazılı tərəfdaşlıq/icazə ilə qoşula bilər';
 
 const DEFAULT_FIELD_MAP = Object.freeze({
   id: 'id',
@@ -104,6 +113,7 @@ function validateSourceInput(input = {}) {
   if (!['official_rss', 'official_api', 'written_permission'].includes(rightsBasis)) {
     fail(400, 'İcazə növü seçilməlidir');
   }
+  if (source.restricted && rightsBasis !== 'written_permission') fail(400, WRITTEN_ONLY, 'written_permission_required');
   const rightsNote = String(input.rights_note || '').trim().slice(0, 1000);
   if (rightsNote.length < 12 || input.rights_confirmed !== true) {
     fail(400, 'Mənbəni aktivləşdirmək üçün icazə əsasını qeyd edib təsdiqləyin');
@@ -130,7 +140,8 @@ function validateSourceInput(input = {}) {
 }
 
 export function listSourceCatalog() {
-  return SOURCE_CATALOG.map(({ key, name, website }) => ({ key, name, website }));
+  return SOURCE_CATALOG.map(({ key, name, website, restricted = false, restrictionNote = null, termsUrl = null }) => (
+    { key, name, website, restricted, restriction_note: restrictionNote, terms_url: termsUrl }));
 }
 
 export function listSources(companyId) {
@@ -710,6 +721,7 @@ export async function collectSource(companyId, sourceId, trigger = 'manual') {
   const source = one('SELECT * FROM aggregator_sources WHERE id = ? AND company_id = ?', sourceId, companyId);
   if (!source) fail(404, 'Mənbə tapılmadı');
   if (!source.enabled || !source.rights_confirmed) fail(409, 'Mənbə söndürülüb və ya icazə təsdiqlənməyib');
+  if (catalogEntry(source.source_key)?.restricted && source.rights_basis !== 'written_permission') fail(409, WRITTEN_ONLY, 'written_permission_required');
   const runId = id('run');
   run("INSERT INTO aggregator_runs (id, company_id, source_id, trigger, status) VALUES (?,?,?,?,'running')",
     runId, companyId, sourceId, trigger === 'schedule' ? 'schedule' : 'manual');

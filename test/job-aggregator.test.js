@@ -27,8 +27,8 @@ const sourceInput = (overrides = {}) => ({
   feed_url: 'https://boss.az/rss/jobs.xml',
   feed_format: 'rss',
   terms_url: 'https://boss.az/terms',
-  rights_basis: 'official_rss',
-  rights_note: 'Rəsmi RSS şərtləri yenidən dərcə icazə verir.',
+  rights_basis: 'written_permission', // boss_az şərtlərinə görə yalnız yazılı icazə ilə qoşulur
+  rights_note: 'Boss.az ilə yazılı tərəfdaşlıq müqaviləsi (test).',
   rights_confirmed: true,
   enabled: false,
   poll_interval_min: 360,
@@ -106,6 +106,19 @@ test('source configuration requires permission and the selected source host', ()
     })),
     { status: 400 },
   );
+  // Şərtləri avtomatik toplamanı qadağan edən saytlar yalnız yazılı icazə ilə qoşulur
+  for (const key of ['boss_az', 'hellojob_az']) {
+    const host = key === 'boss_az' ? 'boss.az' : 'hellojob.az';
+    assert.throws(
+      () => aggregator.saveSource('co_agg_test', null, sourceInput({
+        source_key: key, rights_basis: 'official_rss', feed_url: `https://${host}/rss.xml`, terms_url: `https://${host}/terms`,
+      })),
+      { status: 400, code: 'written_permission_required' },
+    );
+  }
+  const catalog = aggregator.listSourceCatalog();
+  assert.deepEqual(catalog.filter((s) => s.restricted).map((s) => s.key).sort(), ['boss_az', 'hellojob_az']);
+  assert.equal(catalog.find((s) => s.key === 'jobsearch_az').restricted, false);
   const source = aggregator.saveSource('co_agg_test', null, sourceInput());
   assert.equal(source.source_key, 'boss_az');
   assert.equal(source.enabled, false);

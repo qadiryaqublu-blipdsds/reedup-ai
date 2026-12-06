@@ -372,11 +372,12 @@ async function viewAggregator() {
       <p class="small muted">Mənbə domeni əvvəlcədən məhdudlaşdırılıb. Feed URL-si həmin domenin HTTPS ünvanı olmalıdır. Təsdiqiniz olmadan kollektor işləmir.</p>
       <form id="agg-source-form">
         <label class="f">Vakansiya saytı</label>
-        <select name="source_key" required><option value="">Mənbə seçin</option>${data.catalog.map((s) => `<option value="${esc(s.key)}">${esc(s.name)} — ${esc(s.website)}</option>`).join('')}</select>
-        <label class="f">Rəsmi feed/API URL</label><input type="url" name="feed_url" required placeholder="https://boss.az/feed.xml">
+        <select name="source_key" required><option value="">Mənbə seçin</option>${data.catalog.filter((s) => !s.restricted).map((s) => `<option value="${esc(s.key)}">${esc(s.name)} — ${esc(s.website)}</option>`).join('')}${data.catalog.some((s) => s.restricted) ? `<optgroup label="Yalnız yazılı icazə ilə (şərtləri avtomatik toplamanı qadağan edir)">${data.catalog.filter((s) => s.restricted).map((s) => `<option value="${esc(s.key)}">${esc(s.name)} — yalnız yazılı icazə ilə</option>`).join('')}</optgroup>` : ''}</select>
+        <div class="notice hidden" id="agg-source-restriction" style="margin-top:8px"></div>
+        <label class="f">Rəsmi feed/API URL</label><input type="url" name="feed_url" required placeholder="https://jobsearch.az/feed.xml">
         <div class="grid-2"><div><label class="f">Format</label><select name="feed_format"><option value="rss">RSS</option><option value="atom">Atom</option><option value="json">JSON API</option></select></div>
         <div><label class="f">Yoxlama intervalı (dəqiqə)</label><input type="number" name="poll_interval_min" min="15" max="1440" value="360" required></div></div>
-        <label class="f">İstifadə şərtləri / icazə səhifəsi</label><input type="url" name="terms_url" required placeholder="https://boss.az/terms">
+        <label class="f">İstifadə şərtləri / icazə səhifəsi</label><input type="url" name="terms_url" required placeholder="https://jobsearch.az/terms">
         <label class="f">İcazə əsası</label><select name="rights_basis" required><option value="official_rss">Rəsmi RSS şərtləri icazə verir</option><option value="official_api">Rəsmi API müqaviləsi</option><option value="written_permission">Yazılı tərəfdaşlıq/icazə</option></select>
         <label class="f">İcazə qeydi (məs: müqavilə/şərtin bölməsi)</label><textarea name="rights_note" required minlength="12" maxlength="1000" placeholder="İcazəni təsdiqləyən qeyd və ya müqavilə istinadı"></textarea>
         <details style="margin-top:10px"><summary class="small">JSON API konfiqurasiyası</summary>
@@ -418,6 +419,19 @@ async function viewAggregator() {
   const form = $('#agg-source-form');
   const saveButton = $('#agg-source-save');
   const cancelButton = $('#agg-source-cancel');
+  // Şərtləri avtomatik toplamanı qadağan edən sayt seçiləndə yalnız "yazılı icazə" əsası qalır
+  const restrictionBox = $('#agg-source-restriction');
+  const syncRestriction = () => {
+    const entry = data.catalog.find((s) => s.key === form.elements.source_key.value);
+    const restricted = Boolean(entry?.restricted);
+    restrictionBox.classList.toggle('hidden', !restricted);
+    restrictionBox.innerHTML = restricted
+      ? `<b>${esc(entry.name)}: yalnız yazılı icazə ilə.</b><br>${esc(entry.restriction_note || '')}.${entry.terms_url ? ` <a href="${esc(entry.terms_url)}" target="_blank" rel="noopener noreferrer">Şərtlər</a>` : ''}<br>Saytla yazılı tərəfdaşlıq müqaviləniz yoxdursa, bu mənbəni qoşmayın.`
+      : '';
+    for (const option of form.elements.rights_basis.options) option.disabled = restricted && option.value !== 'written_permission';
+    if (restricted) form.elements.rights_basis.value = 'written_permission';
+  };
+  form.elements.source_key.addEventListener('change', syncRestriction);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const body = Object.fromEntries(new FormData(form));
@@ -439,6 +453,7 @@ async function viewAggregator() {
     for (const key of ['source_key', 'feed_url', 'feed_format', 'terms_url', 'rights_basis', 'rights_note', 'poll_interval_min', 'api_key_env']) {
       form.elements[key].value = source[key] ?? '';
     }
+    syncRestriction();
     form.elements.field_map.value = JSON.stringify(source.field_map, null, 2);
     form.elements.enabled.checked = source.enabled;
     form.elements.rights_confirmed.checked = source.rights_confirmed;
