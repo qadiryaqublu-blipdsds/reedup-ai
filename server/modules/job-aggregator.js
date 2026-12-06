@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { all, one, run, id, json } from '../db.js';
 import { HttpError } from '../auth.js';
-import { crawlerSummary } from '../crawler/publish.js';
+import { crawlerSummary, hideCrawlerDuplicates } from '../crawler/publish.js';
 
 const MAX_FEED_BYTES = 2 * 1024 * 1024;
 const MAX_FEED_ITEMS = 500;
@@ -380,6 +380,7 @@ export function submitPartnerJob(companyId, input = {}) {
       job.salaryMin, job.salaryMax, job.currency, job.publishedAt, job.canonicalUrl,
       partnerName, rightsNote, termsUrl, status, status, status, existing.id, companyId,
     );
+    hideCrawlerDuplicates(companyId); // rəsmi elan üstündür — crawler-in eyni elanı lentdən çıxır
     return { id: existing.id, external_id: externalId, status, created: false, changed };
   }
 
@@ -393,6 +394,7 @@ export function submitPartnerJob(companyId, input = {}) {
     job.description, job.salaryMin, job.salaryMax, job.currency, job.publishedAt,
     job.canonicalUrl, partnerName, rightsNote, termsUrl, externalId,
   );
+  hideCrawlerDuplicates(companyId);
   return { id: jobId, external_id: externalId, status: 'pending', created: true };
 }
 
@@ -738,6 +740,7 @@ export async function collectSource(companyId, sourceId, trigger = 'manual') {
       else result.skipped++;
     }
     expireStaleJobs(companyId);
+    hideCrawlerDuplicates(companyId);
     run(
       `UPDATE aggregator_runs SET status = 'succeeded', found_count = ?, imported_count = ?, updated_count = ?,
        skipped_count = ?, finished_at = datetime('now') WHERE id = ?`,

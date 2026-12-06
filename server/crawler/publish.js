@@ -3,8 +3,51 @@
 // Dərc yalnız insan təsdiqindən sonra olur. Lentdə qısa çıxarış + mənbə linki göstərilir (tam mətn yox).
 import { config } from '../config.js';
 import { one, all, run, id, tx } from '../db.js';
+import { normText, companyNorm, cityNorm } from './normalize.js';
+import { isSameJob } from './store.js';
 
 const SOFTON = 'softon';
+
+// Eyni vakansiya həm partnyor API / rəsmi RSS-dən, həm də crawler-dən gələ bilər.
+// Rəsmi mənbə üstündür: onun aktiv (gözləyən və ya təsdiqli) elanı varsa, crawler-in eyni elanı lentə çıxmır.
+// Müqayisə crawler-in öz birləşdirmə qaydası ilədir: şirkət + şəhər eyni, vəzifə adı (və mətn) oxşar.
+function officialIndex(companyId) {
+  const index = new Map();
+  for (const r of all(
+    `SELECT title, employer, location, description FROM aggregator_jobs
+     WHERE company_id = ? AND crawl_job_id IS NULL AND status IN ('pending','approved')`, companyId,
+  )) {
+    const cn = companyNorm(r.employer || '');
+    if (!cn) continue; // şirkəti bilinməyən elan birləşdirilmir (səhv birləşmə riski)
+    const key = `${cn}|${cityNorm(r.location || '')}`;
+    if (!index.has(key)) index.set(key, []);
+    index.get(key).push({ title_norm: normText(r.title), description: r.description || '' });
+  }
+  return index;
+}
+function hasOfficialTwin(index, job) {
+  const cn = companyNorm(job.company || '');
+  if (!cn) return false;
+  const cands = index.get(`${cn}|${cityNorm(job.city || '')}`);
+  return !!cands?.some((c) => isSameJob({ title: job.title, description: job.description || '' }, c));
+}
+
+// Partnyor/RSS elanı gələndə dərhal çağırılır: crawler-in eyni elanını gizlədir (expired).
+// Rəsmi elan sonra silinsə, növbəti crawler işləməsində crawler elanı yenidən moderasiyaya qayıdır.
+export function hideCrawlerDuplicates(companyId) {
+  const index = officialIndex(companyId);
+  if (!index.size) return 0;
+  let hidden = 0;
+  for (const r of all(
+    `SELECT a.id, c.title, c.company, c.city, c.description FROM aggregator_jobs a JOIN crawl_jobs c ON c.id = a.crawl_job_id
+     WHERE a.company_id = ? AND a.status IN ('pending','approved')`, companyId,
+  )) {
+    if (!hasOfficialTwin(index, r)) continue;
+    run("UPDATE aggregator_jobs SET status = 'expired', moderated_by = NULL, moderated_at = NULL, updated_at = datetime('now') WHERE id = ?", r.id);
+    hidden++;
+  }
+  return hidden;
+}
 const clip = (s, n) => (s && s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s || null);
 
 // Crawler vakansiyalarının düşdüyü şirkət, üstünlük sırası ilə:
@@ -43,7 +86,8 @@ function rightsFor(connector) {
 // connectors: engine-in yüklədiyi Map (id → connector)
 export function publishCrawlerJobs(connectors = new Map(), { companyId = targetCompanyId() } = {}) {
   if (!companyId) return { skipped: 'Şirkət seçilməyib (CRAWLER_COMPANY_ID)' };
-  const stats = { created: 0, updated: 0, expired: 0, reopened: 0, removed: 0 };
+  const stats = { created: 0, updated: 0, expired: 0, reopened: 0, removed: 0, duplicates: 0 };
+  const official = officialIndex(companyId);
   // Aktiv vakansiyalar + aqreqatorda hələ bağlanmamış sətri olan arxiv vakansiyaları
   const jobs = all(
     `SELECT c.*, a.id AS agg_id, a.status AS agg_status, a.title AS agg_title, a.employer AS agg_employer, a.location AS agg_location
@@ -75,8 +119,11 @@ export function publishCrawlerJobs(connectors = new Map(), { companyId = targetC
       const fields = [j.title, j.company, j.city, j.employment_type, excerpt, j.salary_min, j.salary_max, j.salary_currency,
         j.posted_at, best.url, sourceName, rights.note, rights.terms, aiAllowed];
 
+      const duplicate = j.status === 'active' && hasOfficialTwin(official, j);
+      if (duplicate) stats.duplicates++;
+
       if (!j.agg_id) {
-        if (j.status !== 'active') continue;
+        if (j.status !== 'active' || duplicate) continue;
         run(
           `INSERT INTO aggregator_jobs (title, employer, location, employment_type, description, salary_min, salary_max, currency,
              published_at, source_url, source_name, rights_note, terms_url, ai_allowed,
@@ -88,8 +135,10 @@ export function publishCrawlerJobs(connectors = new Map(), { companyId = targetC
         continue;
       }
       // Status: arxivə düşən → expired; yenidən açılan → pending; başlıq/şirkət/şəhər dəyişən təsdiqli → yenidən yoxlama
+      // Rəsmi mənbədə eyni elan var → gizlət (expired); rəsmi elan yox olanda aşağıdakı "yenidən açılan" qaydası onu qaytarır
       let status = j.agg_status;
-      if (j.status !== 'active' && ['pending', 'approved'].includes(status)) { status = 'expired'; stats.expired++; }
+      if (duplicate) { if (status !== 'removed' && status !== 'rejected') status = 'expired'; }
+      else if (j.status !== 'active' && ['pending', 'approved'].includes(status)) { status = 'expired'; stats.expired++; }
       else if (j.status === 'active' && status === 'expired') { status = 'pending'; stats.reopened++; }
       else if (status === 'approved' && (j.title !== j.agg_title || (j.company || null) !== j.agg_employer || (j.city || null) !== j.agg_location)) status = 'pending';
       run(

@@ -339,6 +339,46 @@ test('aqreqatora ötürmə: moderasiya, toplu təsdiq, arxiv → expired, opt-ou
   assert.equal(typeof dash.crawler.totals.active_jobs, 'number');
 });
 
+test('dublikat: partnyor/RSS elanı varsa crawler-in eyni elanı gizlənir, rəsmi elan silinəndə qayıdır', async () => {
+  const { engine, db } = await mods();
+  const agg = await import('../server/modules/job-aggregator.js');
+  const addCrawlJob = (jobId, title) => {
+    db.run(`INSERT INTO crawl_jobs (id, title, title_norm, company, company_norm, city, city_norm, description)
+            VALUES (?, ?, ?, 'Dublikat Test MMC', 'dublikat test', 'Bakı', 'baki', 'Qısa təsvir')`, jobId, title, title.toLocaleLowerCase('az'));
+    db.run(`INSERT INTO crawl_postings (source_id, external_id, url, job_id, title, company, city, content_hash)
+            VALUES ('t_a', ?, ?, ?, ?, 'Dublikat Test MMC', 'Bakı', 'h')`, `dup-${jobId}`, `${bases.a}/job/${jobId}`, jobId, title);
+  };
+  addCrawlJob('cj_dup_1', 'Satış meneceri');
+  addCrawlJob('cj_dup_2', 'Mühasib');
+  await engine.publishNow();
+  const crawlRow = (jobId) => db.one('SELECT id, status FROM aggregator_jobs WHERE crawl_job_id = ?', jobId);
+  assert.equal(crawlRow('cj_dup_1').status, 'pending');
+  agg.moderateJob('co_crawl', 'u_crawl', crawlRow('cj_dup_1').id, 'approved');
+
+  // Partnyor eyni vakansiyanı göndərir (şirkət hüquqi formasız, şəhər latınca) → crawler elanı dərhal gizlənir
+  const partner = agg.submitPartnerJob('co_crawl', {
+    external_id: 'dup-partner-1', title: 'Satış meneceri', employer: 'Dublikat Test', location: 'Baku',
+    source_name: 'Dublikat Test', source_url: 'https://employer.example/jobs/sales',
+    terms_url: 'https://employer.example/terms', rights_confirmed: true, rights_note: 'İşəgötürən Reedup-a icazə verib.',
+  });
+  assert.equal(crawlRow('cj_dup_1').status, 'expired');
+  assert.equal(crawlRow('cj_dup_2').status, 'pending', 'eyni şirkətin başqa vəzifəsi gizlənmir');
+  agg.moderateJob('co_crawl', 'u_crawl', partner.id, 'approved');
+  const feed = agg.publicJobs('co_crawl', { q: 'Satış meneceri' });
+  assert.equal(feed.total, 1, 'lentdə yalnız bir dəfə');
+  assert.equal(feed.items[0].id, partner.id, 'rəsmi elan üstündür');
+
+  // Növbəti crawler işləməsi onu yenidən açmır
+  const again = await engine.publishNow();
+  assert.ok(again.duplicates >= 1);
+  assert.equal(crawlRow('cj_dup_1').status, 'expired');
+
+  // Partnyor elanı lentdən çıxarılanda crawler elanı yenidən moderasiyaya qayıdır
+  agg.moderateJob('co_crawl', 'u_crawl', partner.id, 'removed');
+  await engine.publishNow();
+  assert.equal(crawlRow('cj_dup_1').status, 'pending');
+});
+
 test('gündəlik işləmə: bu gün işləyibsə və ya kilid tutulubsa ötürülür (cron + veb proses)', async () => {
   const { engine, db } = await mods();
   const today = new Date(Date.now() + 4 * 3600 * 1000).toISOString().slice(0, 10);
