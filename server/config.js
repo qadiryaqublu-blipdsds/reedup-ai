@@ -146,6 +146,9 @@ export const config = {
     // Vergüllə: bu domenlər heç vaxt toplanmır (sayt sahibi imtina etdikdə)
     optOutDomains: env('CRAWLER_OPTOUT_DOMAINS', '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
     contactUrl: env('CRAWLER_CONTACT_URL', ''),
+    // Toplanan vakansiyaların düşdüyü şirkətin aqreqator moderasiya növbəsi.
+    // Boşdursa və bazada yalnız bir şirkət varsa, o seçilir.
+    companyId: env('CRAWLER_COMPANY_ID', ''),
     softon: {
       key: env('SOFTON_API_KEY', ''),
       baseUrl: env('SOFTON_BASE_URL', 'https://api.softon.dev/v1'),

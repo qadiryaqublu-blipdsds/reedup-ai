@@ -8,6 +8,7 @@ import { one, all, run, json } from '../db.js';
 import { Fetcher, BlockedError, RobotsError, ConfigMissingError, BudgetError } from './http.js';
 import { makePosting } from './normalize.js';
 import { getPosting, touchPosting, savePosting, markOutOfScope, closePosting, removePosting, closeStale } from './store.js';
+import { publishCrawlerJobs } from './publish.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SOURCES_DIR = path.join(here, 'sources');
@@ -57,6 +58,10 @@ function syncSource(c) {
 }
 
 export function setStatus(sourceId, status, reason, pausedUntil = null) {
+  // Sayt sahibi imtina edib: bu mənbədən toplanan bütün elanlar və onların mətni silinir
+  if (status === 'opt_out') {
+    for (const p of all("SELECT id FROM crawl_postings WHERE source_id = ? AND status != 'removed'", sourceId)) removePosting(p.id, 'opt_out');
+  }
   run("UPDATE crawl_sources SET status = ?, status_reason = ?, paused_until = ?, updated_at = datetime('now') WHERE id = ?", status, reason, pausedUntil, sourceId);
 }
 
@@ -69,7 +74,15 @@ function canRun(s) {
 
 const running = new Set();
 
-export async function runSource(sourceId, { trigger = 'manual', maxDetails = config.crawler.maxDetailsPerRun } = {}) {
+// Birləşdirilmiş vakansiyaları aqreqatorun moderasiya növbəsinə ötür (xəta crawler işləməsini pozmasın)
+export async function publishNow() {
+  try { return publishCrawlerJobs(await loadConnectors()); } catch (e) {
+    console.error('[crawler] aqreqatora ötürmə xətası', e.message);
+    return { error: e.message };
+  }
+}
+
+export async function runSource(sourceId, { trigger = 'manual', maxDetails = config.crawler.maxDetailsPerRun, publish = true } = {}) {
   const map = await loadConnectors();
   const c = map.get(sourceId);
   if (!c) throw new Error(`Connector tapılmadı: ${sourceId}`);
@@ -182,7 +195,8 @@ export async function runSource(sourceId, { trigger = 'manual', maxDetails = con
     run("UPDATE crawl_sources SET last_run_at = datetime('now'), state = ? WHERE id = ?", JSON.stringify(state), sourceId);
     running.delete(sourceId);
   }
-  return { status, note, ...stats, requests: fetcher.requests };
+  const published = publish ? await publishNow() : undefined;
+  return { status, note, ...stats, requests: fetcher.requests, published };
 }
 
 let allRunning = false;
@@ -194,8 +208,9 @@ export async function runAll({ trigger = 'schedule' } = {}) {
   try {
     const map = await loadConnectors();
     for (const id of map.keys()) {
-      try { results[id] = await runSource(id, { trigger }); } catch (e) { results[id] = { status: 'error', note: e.message }; }
+      try { results[id] = await runSource(id, { trigger, publish: false }); } catch (e) { results[id] = { status: 'error', note: e.message }; }
     }
+    results._published = await publishNow();
   } finally {
     allRunning = false;
   }

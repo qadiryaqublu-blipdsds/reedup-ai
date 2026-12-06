@@ -5,7 +5,7 @@ import { config } from '../config.js';
 import { one, all } from '../db.js';
 import { HttpError } from '../auth.js';
 import { cityNorm } from './normalize.js';
-import { loadConnectors, listSources, runSource, runAll, setStatus } from './engine.js';
+import { loadConnectors, listSources, runSource, runAll, setStatus, publishNow } from './engine.js';
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -63,6 +63,7 @@ export function mountCrawler(r) {
       throw new HttpError(409, 'Bu saytın şərtləri avtomatik toplamağı qadağan edir. Yazılı icazə alındıqdan sonra connector faylında tos.allowed dəyişdirilməlidir.');
     }
     setStatus(conn.id, status, reason ? String(reason).slice(0, 300) : null);
+    if (status === 'opt_out') await publishNow(); // silinən elanlar dərhal lentdən çıxsın
     res.json({ ok: true });
   }));
 

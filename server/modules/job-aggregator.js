@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { all, one, run, id, json } from '../db.js';
 import { HttpError } from '../auth.js';
+import { crawlerSummary } from '../crawler/publish.js';
 
 const MAX_FEED_BYTES = 2 * 1024 * 1024;
 const MAX_FEED_ITEMS = 500;
@@ -180,8 +181,8 @@ export function listJobs(companyId, { status = 'pending', q = '', limit = 100 } 
   return all(
     `SELECT j.id, j.title, j.employer, j.location, j.employment_type, j.description,
             j.salary_min, j.salary_max, j.currency, j.published_at, j.status, j.created_at, j.updated_at,
-            j.origin, j.source_name AS partner_source_name, j.source_url AS partner_source_url,
-            CASE WHEN j.origin = 'partner_api' THEN j.rights_confirmed ELSE EXISTS (
+            j.origin, j.crawl_job_id, j.ai_allowed, j.source_name AS partner_source_name, j.source_url AS partner_source_url,
+            CASE WHEN j.origin = 'partner_api' OR j.crawl_job_id IS NOT NULL THEN j.rights_confirmed ELSE EXISTS (
               SELECT 1 FROM aggregator_job_sources js JOIN aggregator_sources s ON s.id = js.source_id
               WHERE js.company_id = j.company_id AND js.job_id = j.id AND s.enabled = 1 AND s.rights_confirmed = 1
             ) END AS rights_confirmed,
@@ -201,6 +202,9 @@ export function listJobs(companyId, { status = 'pending', q = '', limit = 100 } 
     source_name: row.source_key ? sourceName(row.source_key) : row.partner_source_name,
     source_url: row.source_url || row.partner_source_url,
     rights_confirmed: !!row.rights_confirmed,
+    origin: row.crawl_job_id ? 'crawler' : row.origin,
+    ai_allowed: !!row.ai_allowed,
+    crawl_job_id: undefined,
   }));
 }
 
@@ -217,6 +221,7 @@ export function dashboard(companyId) {
     approvedJobs: publicFeed.items,
     counts: { pending: counts.pending || 0, approved: publicFeed.total, rejected: counts.rejected || 0, expired: counts.expired || 0 },
     runs: listRuns(companyId, 20),
+    crawler: crawlerSummary(companyId),
   };
 }
 
@@ -260,8 +265,16 @@ export function disableSource(companyId, sourceId) {
 
 export function moderateJob(companyId, userId, jobId, status) {
   if (!['approved', 'rejected', 'removed'].includes(status)) fail(400, 'Status təsdiq, imtina və ya lentdən çıxarma olmalıdır');
-  const job = one('SELECT id, status, origin, rights_confirmed FROM aggregator_jobs WHERE id = ? AND company_id = ?', jobId, companyId);
+  const job = one('SELECT id, status, origin, rights_confirmed, crawl_job_id FROM aggregator_jobs WHERE id = ? AND company_id = ?', jobId, companyId);
   if (!job) fail(404, 'Vakansiya tapılmadı');
+  if (job.crawl_job_id) {
+    if (status === 'approved' && !crawlJobPublishable(job)) fail(409, 'Vakansiya mənbədə bağlanıb və ya mənbə dayandırılıb');
+    run(
+      "UPDATE aggregator_jobs SET status = ?, moderated_by = ?, moderated_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND company_id = ?",
+      status, userId, jobId, companyId,
+    );
+    return { ok: true, status };
+  }
   if (status === 'approved' && job.origin === 'partner_api' && !job.rights_confirmed) {
     fail(409, 'Partnyorun təkrar dərc icazəsi təsdiqlənməyib');
   }
@@ -276,6 +289,29 @@ export function moderateJob(companyId, userId, jobId, status) {
     status, userId, jobId, companyId,
   );
   return { ok: true, status };
+}
+
+// Crawler vakansiyası yalnız aktivdirsə və ən azı bir aktiv mənbəsi işləyirsə dərc oluna bilər
+const CRAWL_PUBLISHABLE = `EXISTS (SELECT 1 FROM crawl_jobs c JOIN crawl_postings p ON p.job_id = c.id AND p.status = 'active'
+  JOIN crawl_sources cs ON cs.id = p.source_id AND cs.status IN ('active','paused_blocked','paused_error')
+  WHERE c.id = j.crawl_job_id AND c.status = 'active')`;
+function crawlJobPublishable(job) {
+  return !!job.rights_confirmed && !!one(`SELECT 1 FROM aggregator_jobs j WHERE j.id = ? AND ${CRAWL_PUBLISHABLE}`, job.id);
+}
+
+// Bir crawler mənbəsindən gələn bütün gözləyən vakansiyaları birdəfəlik təsdiqlə və ya rədd et
+export function bulkModerate(companyId, userId, { crawlSource, status } = {}) {
+  if (!['approved', 'rejected'].includes(status)) fail(400, 'Status təsdiq və ya imtina olmalıdır');
+  const sourceId = String(crawlSource || '');
+  if (!one('SELECT id FROM crawl_sources WHERE id = ?', sourceId)) fail(404, 'Crawler mənbəsi tapılmadı');
+  const result = run(
+    `UPDATE aggregator_jobs AS j SET status = ?, moderated_by = ?, moderated_at = datetime('now'), updated_at = datetime('now')
+     WHERE j.company_id = ? AND j.status = 'pending' AND j.crawl_job_id IS NOT NULL
+       AND EXISTS (SELECT 1 FROM crawl_postings p WHERE p.job_id = j.crawl_job_id AND p.source_id = ? AND p.status = 'active')
+       AND (? = 'rejected' OR (j.rights_confirmed = 1 AND ${CRAWL_PUBLISHABLE}))`,
+    status, userId, companyId, sourceId, status,
+  );
+  return { ok: true, status, changed: Number(result.changes) };
 }
 
 export function submitPartnerJob(companyId, input = {}) {
@@ -653,7 +689,7 @@ function upsertFeedItem(companyId, source, item) {
 function expireStaleJobs(companyId) {
   run(
     `UPDATE aggregator_jobs SET status = 'expired', updated_at = datetime('now')
-     WHERE company_id = ? AND status IN ('pending','approved') AND NOT EXISTS (
+     WHERE company_id = ? AND status IN ('pending','approved') AND crawl_job_id IS NULL AND NOT EXISTS (
        SELECT 1 FROM aggregator_job_sources js JOIN aggregator_sources s ON s.id = js.source_id
        WHERE js.company_id = aggregator_jobs.company_id AND js.job_id = aggregator_jobs.id
          AND s.enabled = 1 AND s.rights_confirmed = 1 AND js.last_seen_at >= datetime('now', ?)
@@ -716,6 +752,7 @@ export function publicJobs(companyId, { q = '', location = '', employmentType = 
       WHERE js.company_id = j.company_id AND js.job_id = j.id AND s.enabled = 1 AND s.rights_confirmed = 1
         AND js.last_seen_at >= datetime('now', ?)
     ) OR (j.origin = 'partner_api' AND j.rights_confirmed = 1 AND j.updated_at >= datetime('now', ?))
+    OR (j.crawl_job_id IS NOT NULL AND j.rights_confirmed = 1 AND ${CRAWL_PUBLISHABLE})
   )`;
   const search = String(q || '').trim().slice(0, 100);
   const place = String(location || '').trim().slice(0, 100);

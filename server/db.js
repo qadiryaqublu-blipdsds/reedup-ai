@@ -432,6 +432,13 @@ const MIGRATIONS = [
   `
   ALTER TABLE crawl_postings ADD COLUMN fetched_at TEXT;
   `,
+  // 12 — Birləşmə: crawler-in birləşdirilmiş vakansiyaları aqreqatorun moderasiya/dərc qatına düşür
+  // (crawl_job_id ilə bağlı; ai_allowed = mənbə AI istifadəsinə icazə verirmi)
+  `
+  ALTER TABLE aggregator_jobs ADD COLUMN crawl_job_id TEXT;
+  ALTER TABLE aggregator_jobs ADD COLUMN ai_allowed INTEGER NOT NULL DEFAULT 1;
+  CREATE UNIQUE INDEX idx_aggregator_jobs_crawl ON aggregator_jobs(company_id, crawl_job_id) WHERE crawl_job_id IS NOT NULL;
+  `,
 ];
 
 export const mediaDir = path.join(config.dataDir, 'media');

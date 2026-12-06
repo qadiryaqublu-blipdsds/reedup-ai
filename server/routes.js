@@ -273,6 +273,12 @@ export function buildRouter() {
     audit(req, `aggregator.job.${result.status}`, 'aggregator_job', req.params.id);
     res.json(result);
   });
+  // Crawler mənbəsindən gələn gözləyən vakansiyaları birdəfəlik təsdiqlə/rədd et
+  r.post('/aggregator/crawler/bulk-moderation', requireRole('owner'), (req, res) => {
+    const result = aggregator.bulkModerate(req.companyId, req.user.id, { crawlSource: req.body?.source, status: req.body?.status });
+    audit(req, `aggregator.crawler.bulk_${result.status}`, 'crawl_source', String(req.body?.source || ''), { changed: result.changed });
+    res.json(result);
+  });
   r.get('/ai-logs', requireRole('hr'), (req, res) => res.json({
     logs: all('SELECT service, provider, model, tier, input_tokens, output_tokens, cost_usd, credits, status, error, attempts, duration_ms, created_at FROM ai_logs WHERE company_id = ? ORDER BY id DESC LIMIT 200', req.companyId),
     summary: all("SELECT service, COUNT(*) AS calls, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens, ROUND(SUM(cost_usd),4) AS cost_usd, SUM(credits) AS credits, SUM(status='error') AS errors FROM ai_logs WHERE company_id = ? AND created_at >= datetime('now','start of month') GROUP BY service", req.companyId),

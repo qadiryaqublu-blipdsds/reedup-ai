@@ -10,6 +10,15 @@ Bazadakı cədvəllər: `crawl_sources`, `crawl_runs`, `crawl_postings` (hər m�
 4. **birləşdirmə**: eyni şirkət + şəhər + oxşar vəzifə adı + oxşar mətn bir vakansiya sayılır. Bütün mənbə linkləri saxlanılır.
 5. **arxiv**: müddəti bitən və ya `CRAWLER_MISSING_DAYS` gün siyahıda görünməyən elanlar bağlanır. Vakansiyanın bütün elanları bağlananda o arxivə düşür.
 
+## Aqreqatorla əlaqə (moderasiya və dərc)
+Hər işləmədən sonra birləşdirilmiş vakansiyalar `CRAWLER_COMPANY_ID` şirkətinin **Aqreqator → Moderasiya növbəsinə** `pending` kimi düşür (`publish.js`).
+- Heç nə avtomatik dərc olunmur. Sahib elanı tək-tək və ya "Avtomatik toplayıcı" panelində mənbə üzrə **"Hamısını təsdiqlə"** ilə təsdiqləyir.
+- İctimai lentdə qısa çıxarış (saytlar üçün 500, Softon üçün 2000 simvol) və mənbə linki göstərilir.
+- Vakansiya mənbədə bağlananda `expired` olur və lentdən çıxır. Yenidən açılanda moderasiyaya qayıdır.
+- Mənbə dayandırılıbsa (şərtlər, robots.txt, opt-out), onun elanları lentə çıxmır.
+- Opt-out zamanı mənbənin bütün elanları və mətnləri silinir, aqreqatorda isə `removed` olur.
+- `ai_allowed = 0` olan elanlar aqreqatorda da işarələnir ("AI yox").
+
 ## Qoruyucu qaydalar (mənbə avtomatik dayandırılır)
 | Hal | Vəziyyət |
 |---|---|

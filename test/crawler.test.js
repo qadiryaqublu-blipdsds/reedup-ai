@@ -261,3 +261,59 @@ test('real connector-lar: icazə verən mənbələr aktivdir, qadağan edənlər
   for (const id of ['smartjob', 'position', 'vakansiya', 'jobsearch', 'softon']) assert.equal(s[id], 'active', id);
   for (const id of ['boss', 'hellojob', 'birjob']) assert.equal(s[id], 'paused_tos', id);
 });
+
+test('aqreqatora ötürmə: moderasiya, toplu təsdiq, arxiv → expired, opt-out → removed', async () => {
+  const { engine, db } = await mods();
+  const agg = await import('../server/modules/job-aggregator.js');
+  const store = await import('../server/crawler/store.js');
+  db.run("INSERT INTO companies (id, name) VALUES ('co_crawl', 'Crawler test')");
+  db.run("INSERT INTO users (id, company_id, email, name, role, password_hash) VALUES ('u_crawl', 'co_crawl', 'o@x.az', 'Owner', 'owner', 'x')");
+
+  const pub = await engine.publishNow();
+  assert.ok(pub.created >= 3, JSON.stringify(pub));
+  const pending = agg.listJobs('co_crawl', { status: 'pending', limit: 200 });
+  const kb = pending.find((j) => /Kapital/i.test(j.employer || ''));
+  assert.ok(kb, 'birləşdirilmiş vakansiya moderasiyaya düşür');
+  assert.equal(kb.origin, 'crawler');
+  assert.ok(kb.rights_confirmed);
+  assert.match(kb.rights_note, /Açıq səhifə/);
+  assert.ok(kb.source_url.startsWith(bases.a), 'aktiv mənbənin linki göstərilir');
+  assert.ok(!pending.some((j) => j.employer === 'Azersun'), 'arxiv vakansiyası ötürülmür');
+  assert.equal(agg.publicJobs('co_crawl').total, 0, 'təsdiqsiz heç nə dərc olunmur');
+
+  // Təkrar ötürmə dublikat yaratmır
+  const again = await engine.publishNow();
+  assert.equal(again.created, 0);
+
+  agg.moderateJob('co_crawl', 'u_crawl', kb.id, 'approved');
+  let feed = agg.publicJobs('co_crawl');
+  assert.equal(feed.total, 1);
+  assert.ok(feed.items[0].description.length <= 500, 'lentdə yalnız qısa çıxarış');
+
+  // Toplu təsdiq: t_a mənbəsindən gözləyən qalan vakansiyalar
+  const bulk = agg.bulkModerate('co_crawl', 'u_crawl', { crawlSource: 't_a', status: 'approved' });
+  assert.ok(bulk.changed >= 1);
+  assert.ok(agg.publicJobs('co_crawl').items.some((j) => j.employer === 'Wolt'));
+  assert.throws(() => agg.bulkModerate('co_crawl', 'u_crawl', { crawlSource: 'yoxdur', status: 'approved' }));
+
+  // Mənbədə bağlanan vakansiya lentdən çıxır və expired olur
+  const p = db.one("SELECT id FROM crawl_postings WHERE source_id = 't_a' AND external_id = '1'");
+  store.closePosting(p.id, 'gone');
+  await engine.publishNow();
+  assert.equal(db.one('SELECT status FROM aggregator_jobs WHERE id = ?', kb.id).status, 'expired');
+  assert.ok(!agg.publicJobs('co_crawl').items.some((j) => j.id === kb.id));
+  assert.throws(() => agg.moderateJob('co_crawl', 'u_crawl', kb.id, 'approved'), /bağlanıb/);
+
+  // Sayt sahibi imtina etdi: elanlar və mətn silinir
+  const html = db.one("SELECT a.id FROM aggregator_jobs a JOIN crawl_postings p ON p.job_id = a.crawl_job_id WHERE p.source_id = 't_html'");
+  engine.setStatus('t_html', 'opt_out', 'test');
+  await engine.publishNow();
+  const removed = db.one('SELECT status, description FROM aggregator_jobs WHERE id = ?', html.id);
+  assert.equal(removed.status, 'removed');
+  assert.equal(removed.description, null);
+
+  // Panel xülasəsi
+  const dash = agg.dashboard('co_crawl');
+  assert.ok(dash.crawler.linked);
+  assert.ok(dash.crawler.sources.some((s) => s.id === 'smartjob'));
+});
