@@ -43,6 +43,34 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 /* ---------- Layout ---------- */
 .wrap { max-width: 1240px; margin: 0 auto; padding: 18px 24px 80px; }
+#view {
+  --section-rgb: 13 128 103;
+  --section-pattern: radial-gradient(circle, rgb(var(--section-rgb) / 12%) 1px, transparent 1.7px);
+  --section-pattern-size: 32px 32px;
+  background-image:
+    radial-gradient(38rem 28rem at 100% 0%, rgb(var(--section-rgb) / 8%), transparent 72%),
+    var(--section-pattern);
+  background-size: 640px 480px, var(--section-pattern-size);
+  background-position: 100% 0, 0 0;
+  background-repeat: no-repeat, repeat;
+  animation: section-field-drift 32s ease-in-out infinite alternate;
+}
+#view[data-section="vacancies"] { --section-pattern: repeating-linear-gradient(0deg, transparent 0 17px, rgb(var(--section-rgb) / 8%) 18px, transparent 19px 36px); --section-pattern-size: 100% 72px; }
+#view[data-section="aggregator"] { --section-rgb: 58 148 162; --section-pattern: repeating-linear-gradient(135deg, transparent 0 12px, rgb(var(--section-rgb) / 8%) 13px, transparent 14px 27px); --section-pattern-size: 88px 88px; }
+#view[data-section="candidates"], #view[data-section="employees"] { --section-pattern: radial-gradient(circle at 50% 50%, transparent 0 8px, rgb(var(--section-rgb) / 10%) 8.5px 9.5px, transparent 10px 24px); --section-pattern-size: 48px 48px; }
+#view[data-section="matching"], #view[data-section="competency"] { --section-rgb: 58 148 162; --section-pattern: linear-gradient(45deg, transparent 48%, rgb(var(--section-rgb) / 8%) 49% 50%, transparent 51%); --section-pattern-size: 46px 46px; }
+#view[data-section="interviews"], #view[data-section="assessments"] { --section-pattern: repeating-linear-gradient(90deg, transparent 0 8px, rgb(var(--section-rgb) / 8%) 9px 10px, transparent 11px 18px); --section-pattern-size: 72px 48px; }
+#view[data-section="salary"], #view[data-section="performance"], #view[data-section="analytics"] { --section-pattern: repeating-linear-gradient(90deg, transparent 0 12px, rgb(var(--section-rgb) / 8%) 13px 15px, transparent 16px 27px); --section-pattern-size: 54px 72px; }
+#view[data-section="references"], #view[data-section="career"] { --section-rgb: 58 148 162; --section-pattern: radial-gradient(circle, rgb(var(--section-rgb) / 15%) 1px, transparent 1.7px); --section-pattern-size: 46px 46px; }
+#view[data-section="training"], #view[data-section="inbox"] { --section-pattern: repeating-linear-gradient(0deg, transparent 0 10px, rgb(var(--section-rgb) / 7%) 11px, transparent 12px 24px); --section-pattern-size: 100% 48px; }
+#view[data-section="exit"] { --section-rgb: 58 148 162; --section-pattern: repeating-radial-gradient(circle at 50% 50%, transparent 0 11px, rgb(var(--section-rgb) / 7%) 12px 13px, transparent 14px 25px); --section-pattern-size: 84px 84px; }
+#view[data-section="automation"] { --section-pattern: repeating-linear-gradient(90deg, transparent 0 15px, rgb(var(--section-rgb) / 8%) 16px, transparent 17px 32px); --section-pattern-size: 64px 64px; }
+#view[data-section="risk"] { --section-rgb: 183 116 31; --section-pattern: repeating-conic-gradient(from 0deg, transparent 0 18deg, rgb(var(--section-rgb) / 7%) 19deg 20deg, transparent 21deg 40deg); --section-pattern-size: 88px 88px; }
+#view[data-section="assistant"] { --section-rgb: 58 148 162; --section-pattern: radial-gradient(circle, rgb(var(--section-rgb) / 16%) 1px, transparent 1.8px); --section-pattern-size: 38px 38px; }
+#view[data-section="settings"] { --section-pattern: repeating-linear-gradient(90deg, transparent 0 22px, rgb(var(--section-rgb) / 6%) 23px, transparent 24px 46px); --section-pattern-size: 92px 92px; }
+@keyframes section-field-drift {
+  to { background-position: calc(100% + 28px) 24px, 28px 22px; }
+}
 .grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .grid-tool { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 20px; align-items: start; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
@@ -54,10 +82,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 /* ---------- Page hero (kalkulyator başlığı) ---------- */
 .page-hero { position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 28px 30px; margin-bottom: 20px; border: 1px solid var(--line); border-radius: var(--r-lg);
-  background: radial-gradient(60% 90% at 8% 0%, rgb(13 128 103 / 7%), transparent 70%), radial-gradient(50% 80% at 100% 0%, rgb(58 148 162 / 3.5%), transparent 70%), #fff;
+  background: radial-gradient(60% 90% at 8% 0%, rgb(var(--section-rgb) / 7%), transparent 70%), radial-gradient(50% 80% at 100% 0%, rgb(var(--section-rgb) / 3.5%), transparent 70%), #fff;
   box-shadow: 0 1px 2px rgb(15 23 42 / 2%), 0 12px 36px -30px rgb(6 38 26 / 25%); }
 .page-hero::before { content: ""; position: absolute; inset: 0; z-index: -1; background-image: linear-gradient(rgb(11 27 43 / 4%) 1px, transparent 1px), linear-gradient(90deg, rgb(11 27 43 / 4%) 1px, transparent 1px); background-size: 34px 34px; mask-image: radial-gradient(70% 90% at 30% 20%, #000 30%, transparent 80%); }
-.page-hero::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(44% 120% at 0% 50%, rgb(13 128 103 / 8%), transparent 78%), radial-gradient(34% 110% at 100% 0%, rgb(58 148 162 / 5%), transparent 78%); background-size: 140% 100%, 120% 100%; background-position: 0 50%, 100% 0; animation: ai-wash 18s ease-in-out infinite alternate; }
+.page-hero::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(44% 120% at 0% 50%, rgb(var(--section-rgb) / 8%), transparent 78%), radial-gradient(34% 110% at 100% 0%, rgb(var(--section-rgb) / 5%), transparent 78%); background-size: 140% 100%, 120% 100%; background-position: 0 50%, 100% 0; animation: ai-wash 18s ease-in-out infinite alternate; }
 @keyframes ai-wash { to { background-position: 100% 50%, 0 100%; } }
 .page-hero .title { display: flex; align-items: center; gap: 16px; }
 .page-hero h1 { font-size: clamp(26px, 3.2vw, 38px); font-weight: 750; letter-spacing: -.03em; line-height: 1.16; color: var(--forest); }

@@ -180,6 +180,7 @@ async function route() {
   document.activeElement?.blur?.();
   const fn = ROUTES[name] || viewOverview;
   const view = $('#view');
+  view.dataset.section = ROUTES[name] ? (name || 'overview') : 'overview';
   view.classList.remove('enter');
   view.innerHTML = LOADER;
   window.scrollTo(0, 0);
