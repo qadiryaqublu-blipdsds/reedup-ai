@@ -135,7 +135,7 @@ export const config = {
     // Eyni sayta iki sorğu arasında minimum fasilə (ms). robots.txt Crawl-delay daha böyükdürsə, o götürülür.
     minDelayMs: num('CRAWLER_MIN_DELAY_MS', 2000),
     // Bir işləmədə mənbə başına maksimum detal səhifəsi (qalanları növbəti gecə).
-    maxDetailsPerRun: num('CRAWLER_MAX_DETAILS', 200),
+    maxDetailsPerRun: num('CRAWLER_MAX_DETAILS', 1000),
     timeoutMs: num('CRAWLER_TIMEOUT_MS', 20000),
     // Siyahıda bu qədər gün görünməyən elan bağlanmış sayılır
     missingDays: num('CRAWLER_MISSING_DAYS', 3),
